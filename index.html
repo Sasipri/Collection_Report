@@ -207,34 +207,49 @@
 
     <div class="kpis">
       <div class="kpi">
-        <div class="label">จำนวนบัญชีรวม (Accounts)</div>
-        <div class="value" id="kpiAcc">-</div>
-        <div class="sub" id="kpiPortCount">-</div>
+        <div class="label">จำนวนบัญชี (Work Date)</div>
+        <div class="value" id="kpiAccWork">-</div>
+        <div class="sub" id="kpiAccWorkDiff">เทียบวันก่อนหน้า: -</div>
       </div>
       <div class="kpi">
-        <div class="label">PTP วันนี้ (ตรงกับ PTP Date)</div>
+        <div class="label">จำนวนรายการ PTP (PTP Date)</div>
         <div class="value" id="kpiPtpToday">-</div>
-        <div class="sub" id="kpiPtpDiff">อัปโหลดไฟล์เมื่อวานเพื่อเทียบรายวัน</div>
+        <div class="sub" id="kpiPtpDiff">เพิ่มขึ้นเทียบวันก่อน: -</div>
       </div>
       <div class="kpi">
-        <div class="label">Payment วันนี้ (ตรงกับ Payment Date)</div>
-        <div class="value" id="kpiPayDec">-</div>
-        <div class="sub" id="kpiMom">-</div>
+        <div class="label">ยอดเงินจาก PTP Date</div>
+        <div class="value" id="kpiPtpAmtToday">-</div>
+        <div class="sub" id="kpiPtpAmtDiff">เทียบวันก่อนหน้า: -</div>
       </div>
       <div class="kpi">
-        <div class="label">คาดการณ์สิ้นเดือน (Forecast M-End)</div>
-        <div class="value" id="kpiForecast">-</div>
-        <div class="sub" id="kpiAch">-</div>
+        <div class="label">ยอด Pay วันนี้ (Payment Date)</div>
+        <div class="value" id="kpiPayToday">-</div>
+        <div class="sub" id="kpiPayPrevDiff">เทียบวันก่อนหน้า: -</div>
+      </div>
+      <div class="kpi">
+        <div class="label">Pay เทียบวันเดียวเดือนก่อน</div>
+        <div class="value" id="kpiPayPrevMonthDay">-</div>
+        <div class="sub" id="kpiPayPrevMonthDayDiff">ส่วนต่าง: -</div>
+      </div>
+      <div class="kpi">
+        <div class="label">MTD เดือนนี้ (ต้นเดือน - วันนี้)</div>
+        <div class="value" id="kpiMtdCurr">-</div>
+        <div class="sub" id="kpiMtdCurrSub">จำนวนรายการ: -</div>
+      </div>
+      <div class="kpi">
+        <div class="label">MTD เดือนก่อน vs เดือนนี้</div>
+        <div class="value" id="kpiMtdDiff">-</div>
+        <div class="sub" id="kpiMtdPrevSub">MTD เดือนก่อน: -</div>
       </div>
     </div>
 
     <div class="grid-2">
       <div class="card">
-        <h3>เปรียบเทียบ PTP Date & Payment Date รายวัน</h3>
+        <h3>เปรียบเทียบ Payment รายวัน (PTP Sheet Payment Date + Pay Sheet)</h3>
         <canvas id="ptpChart" height="220"></canvas>
       </div>
       <div class="card">
-        <h3>รายการ PTP วันนี้ vs วันเทียบ รายพอร์ต (Top 12)</h3>
+        <h3>เปรียบเทียบ MTD เดือนนี้ vs เดือนก่อน รายพอร์ต (Top 12)</h3>
         <canvas id="momChart" height="220"></canvas>
       </div>
     </div>
@@ -248,14 +263,16 @@
               <th>Branch</th>
               <th>Comcode</th>
               <th>Bucket</th>
-              <th class="num">Acc.</th>
-              <th class="num">PTP วันนี้ (รายการ)</th>
-              <th class="num">PTP วันเทียบ (รายการ)</th>
-              <th class="num">ส่วนต่าง (รายการ)</th>
-              <th class="num">Payment วันนี้ (รายการ)</th>
-              <th class="num">Payment วันนี้ (฿)</th>
-              <th class="num">Forecast M-End</th>
-              <th class="num">% Ach</th>
+              <th class="num">Acc (Work Date)</th>
+              <th class="num">PTP รายการ</th>
+              <th class="num">PTP เพิ่มขึ้น</th>
+              <th class="num">ยอด PTP Date (฿)</th>
+              <th class="num">Pay วันนี้ (฿)</th>
+              <th class="num">เทียบวันก่อน (฿)</th>
+              <th class="num">วันเดียวเดือนก่อน (฿)</th>
+              <th class="num">MTD เดือนนี้ (฿)</th>
+              <th class="num">MTD เดือนก่อน (฿)</th>
+              <th class="num">ส่วนต่าง MTD (฿)</th>
             </tr>
           </thead>
           <tbody id="tableBody"></tbody>
@@ -269,7 +286,7 @@
     let TODAY_FILES = []; // [{ name, rows, ptpRecords, info }]
     let TODAY_DATA = [];
     let ALL_PTP_RECORDS = []; // [{ ptpDate, branch, comcode, bucket, amt, conf }]
-    let ALL_PAY_RECORDS = []; // [{ payDate, branch, comcode, bucket, amt }]
+    let ALL_PAY_RECORDS = []; // [{ payDate, branch, comcode, bucket, amt, source }]
     let AVAILABLE_DATES = []; // sorted YYYY-MM-DD
     let CURR_DATE = "";
     let PREV_DATE = "";
@@ -327,6 +344,27 @@
       const d = new Date(s);
       if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
       return "";
+    }
+
+    function shiftDays(ymd, deltaDays) {
+      if (!ymd) return "";
+      const [y, m, d] = ymd.split("-").map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+      return dt.toISOString().slice(0, 10);
+    }
+
+    function sameDayPrevMonth(ymd) {
+      if (!ymd) return "";
+      const [y, m, d] = ymd.split("-").map(Number);
+      const prevMonthLastDay = new Date(Date.UTC(y, m - 1, 0)).getUTCDate();
+      const clampedDay = Math.min(d, prevMonthLastDay);
+      const dt = new Date(Date.UTC(y, m - 2, clampedDay));
+      return dt.toISOString().slice(0, 10);
+    }
+
+    function monthStart(ymd) {
+      if (!ymd) return "";
+      return ymd.slice(0, 7) + "-01";
     }
 
     function findHeaderCol(headerRow, candidates) {
@@ -439,10 +477,29 @@
                 if (ptpAmt === 0 && colPtpAmt >= 0) ptpAmt = parseExcelNumber(row[colPtpAmt]);
                 const confAmt = colConfirm >= 0 ? parseExcelNumber(row[colConfirm]) : 0;
 
+                if (wd && accNo) {
+                  ptpRecords.push({
+                    workDate: wd,
+                    accNo: accNo,
+                    ptpDate: "",
+                    branch: br,
+                    comcode: prod,
+                    bucket: bk,
+                    amt: 0,
+                    conf: 0,
+                    _accOnly: true
+                  });
+                }
                 if (ptpAmt === 0 && confAmt === 0) continue;
                 ptpRowsCount++;
 
+                const colWorkDate = findHeaderCol(h, ["work date", "workdate", "วันที่ทำงาน"]);
+                const colAccNo = findHeaderCol(h, ["accno", "account", "acct"]);
+                const wd = colWorkDate >= 0 ? parseWorkDate(row[colWorkDate]) : "";
+                const accNo = colAccNo >= 0 ? String(row[colAccNo] || "").trim() : "";
                 ptpRecords.push({
+                  workDate: wd,
+                  accNo: accNo,
                   ptpDate: pd,
                   branch: br,
                   comcode: prod,
@@ -450,6 +507,20 @@
                   amt: ptpAmt,
                   conf: confAmt
                 });
+                const colPtpPayDate = findHeaderCol(h, ["payment date", "pay date", "paydate"]);
+                const colPtpPayAmt = findHeaderCol(h, ["payment", "payment cf"]);
+                const ptpPayDateStr = colPtpPayDate >= 0 ? parseWorkDate(row[colPtpPayDate]) : "";
+                const ptpPayAmtVal = colPtpPayAmt >= 0 ? parseExcelNumber(row[colPtpPayAmt]) : 0;
+                if (ptpPayDateStr && ptpPayAmtVal !== 0) {
+                  payRecords.push({
+                    payDate: ptpPayDateStr,
+                    branch: br,
+                    comcode: prod,
+                    bucket: bk,
+                    amt: ptpPayAmtVal,
+                    source: "PTP"
+                  });
+                }
 
                 const exactKey = `${br}|${prod}|${bk}`.toLowerCase();
                 ptpMap.set(k, (ptpMap.get(k) || 0) + ptpAmt);
@@ -508,7 +579,8 @@
                   branch: br,
                   comcode: prod,
                   bucket: bk,
-                  amt: amt
+                  amt: amt,
+                  source: "Payment"
                 });
 
                 const exactKey = "exact:" + `${br}|${prod}|${bk}`.toLowerCase();
@@ -602,10 +674,11 @@
         if (Array.isArray(f.ptpRecords)) ALL_PTP_RECORDS.push(...f.ptpRecords);
         if (Array.isArray(f.payRecords)) ALL_PAY_RECORDS.push(...f.payRecords);
       }
+      const workDates = ALL_PTP_RECORDS.map(x => x.workDate).filter(Boolean);
       const ptpDates = ALL_PTP_RECORDS.map(x => x.ptpDate).filter(Boolean);
       const payDates = ALL_PAY_RECORDS.map(x => x.payDate).filter(Boolean);
       const todayISO = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-      AVAILABLE_DATES = [...new Set([...ptpDates, ...payDates, todayISO])].sort();
+      AVAILABLE_DATES = [...new Set([...workDates, ...ptpDates, ...payDates, todayISO])].sort();
       const dateBarEl = document.getElementById("dateCompareBar");
       if (AVAILABLE_DATES.length > 0) {
         dateBarEl.style.display = "flex";
@@ -659,15 +732,11 @@
     function render() {
       const rows = getFiltered();
       if (TODAY_DATA.length === 0) {
-        document.getElementById("kpiAcc").textContent = "-";
-        document.getElementById("kpiPortCount").textContent = "ยังไม่มีข้อมูล";
-        document.getElementById("kpiPtpToday").textContent = "-";
-        document.getElementById("kpiPtpDiff").textContent = "อัปโหลดไฟล์วันนี้และเมื่อวานเพื่อเทียบรายวัน";
-        document.getElementById("kpiPayDec").textContent = "-";
-        document.getElementById("kpiMom").textContent = "-";
-        document.getElementById("kpiForecast").textContent = "-";
-        document.getElementById("kpiAch").textContent = "-";
-        document.getElementById("tableBody").innerHTML = '<tr><td colspan="11" style="text-align:center; padding: 32px; color: #64748b;">ยังไม่มีข้อมูล — กรุณากดปุ่ม <strong>"อัปโหลดไฟล์วันนี้ (เลือกได้หลายไฟล์)"</strong> ด้านบนเพื่อแสดงผล (ข้อมูลจะถูกคำนวณในเบราว์เซอร์ของคุณเท่านั้น ไม่มีการส่งขึ้นเซิร์ฟเวอร์)</td></tr>';
+        ["kpiAccWork","kpiAccWorkDiff","kpiPtpToday","kpiPtpDiff","kpiPtpAmtToday","kpiPtpAmtDiff","kpiPayToday","kpiPayPrevDiff","kpiPayPrevMonthDay","kpiPayPrevMonthDayDiff","kpiMtdCurr","kpiMtdCurrSub","kpiMtdDiff","kpiMtdPrevSub"].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.textContent = "-";
+        });
+        document.getElementById("tableBody").innerHTML = '<tr><td colspan="13" style="text-align:center; padding: 32px; color: #64748b;">ยังไม่มีข้อมูล — กรุณากดปุ่ม <strong>"อัปโหลดไฟล์ Excel (เลือกได้หลายทีม)"</strong> ด้านบนเพื่อแสดงผล</td></tr>';
         if (ptpChart) ptpChart.destroy();
         if (momChart) momChart.destroy();
         return;
@@ -675,166 +744,217 @@
 
       const branchFilterVal = document.getElementById("branchFilter").value;
       const searchQ = document.getElementById("searchInput").value.trim().toLowerCase();
-      const filteredPtp = ALL_PTP_RECORDS.filter(x => {
-        const mB = branchFilterVal === "ALL" || x.branch === branchFilterVal;
-        const mQ = !searchQ || (x.comcode || "").toLowerCase().includes(searchQ) || (x.bucket || "").toLowerCase().includes(searchQ);
-        return mB && mQ;
-      });
-      const filteredPay = ALL_PAY_RECORDS.filter(x => {
-        const mB = branchFilterVal === "ALL" || x.branch === branchFilterVal;
-        const mQ = !searchQ || (x.comcode || "").toLowerCase().includes(searchQ) || (x.bucket || "").toLowerCase().includes(searchQ);
-        return mB && mQ;
-      });
 
-      const currCountMap = new Map();
-      const prevCountMap = new Map();
-      const payCurrCountMap = new Map();
-      const payCurrAmtMap = new Map();
-      const dailyCountMap = new Map();
-      const dailyPayCountMap = new Map();
-      let currTotalCount = 0;
-      let prevTotalCount = 0;
-      let payCurrTotalCount = 0;
-      let payCurrTotalAmt = 0;
-      let payPrevTotalCount = 0;
-      let payPrevTotalAmt = 0;
+      const matchFilter = (x) => {
+        const mB = branchFilterVal === "ALL" || x.branch === branchFilterVal;
+        const mQ = !searchQ || (x.comcode || "").toLowerCase().includes(searchQ) || (x.bucket || "").toLowerCase().includes(searchQ);
+        return mB && mQ;
+      };
+
+      const filteredPtp = ALL_PTP_RECORDS.filter(matchFilter);
+      const filteredPay = ALL_PAY_RECORDS.filter(matchFilter);
+
+      const refDate = CURR_DATE || "";
+      const prevDayDate = PREV_DATE || shiftDays(refDate, -1);
+      const prevMonthSameDay = sameDayPrevMonth(refDate);
+      const currMtdStart = monthStart(refDate);
+      const prevMonthRef = sameDayPrevMonth(refDate);
+      const prevMtdStart = monthStart(prevMonthRef);
+
+      const accCurrSet = new Set();
+      const accPrevSet = new Set();
+      const accCurrMap = new Map();
+      const accPrevMap = new Map();
+
+      const ptpCurrMap = new Map();
+      const ptpPrevMap = new Map();
+      const ptpAmtCurrMap = new Map();
+      const ptpAmtPrevMap = new Map();
+
+      let ptpCurrCount = 0, ptpPrevCount = 0;
+      let ptpCurrAmt = 0, ptpPrevAmt = 0;
+
+      const addMap = (mp, rk, ck, val) => {
+        mp.set("exact:" + rk, (mp.get("exact:" + rk) || 0) + val);
+        mp.set(ck, (mp.get(ck) || 0) + val);
+      };
 
       for (const rec of filteredPtp) {
-        if (rec.ptpDate) {
-          dailyCountMap.set(rec.ptpDate, (dailyCountMap.get(rec.ptpDate) || 0) + 1);
-        }
         const rk = `${(rec.branch || "").trim()}|${(rec.comcode || "").trim()}|${(rec.bucket || "").trim()}`.toLowerCase();
         const ck = normalizeKey(rec.comcode);
-        if (CURR_DATE && rec.ptpDate === CURR_DATE) {
-          currTotalCount++;
-          currCountMap.set("exact:" + rk, (currCountMap.get("exact:" + rk) || 0) + 1);
-          currCountMap.set(ck, (currCountMap.get(ck) || 0) + 1);
+
+        // Work Date account counts
+        if (rec.workDate && rec.accNo) {
+          const accKey = `${rec.accNo}|${rk}`;
+          if (refDate && rec.workDate === refDate && !accCurrSet.has(accKey)) {
+            accCurrSet.add(accKey);
+            addMap(accCurrMap, rk, ck, 1);
+          }
+          if (prevDayDate && rec.workDate === prevDayDate && !accPrevSet.has(accKey)) {
+            accPrevSet.add(accKey);
+            addMap(accPrevMap, rk, ck, 1);
+          }
         }
-        if (PREV_DATE && rec.ptpDate === PREV_DATE) {
-          prevTotalCount++;
-          prevCountMap.set("exact:" + rk, (prevCountMap.get("exact:" + rk) || 0) + 1);
-          prevCountMap.set(ck, (prevCountMap.get(ck) || 0) + 1);
+
+        if (rec._accOnly) continue;
+
+        // PTP Date count & amount
+        if (refDate && rec.ptpDate === refDate) {
+          ptpCurrCount++;
+          ptpCurrAmt += (rec.amt || 0);
+          addMap(ptpCurrMap, rk, ck, 1);
+          addMap(ptpAmtCurrMap, rk, ck, rec.amt || 0);
+        }
+        if (prevDayDate && rec.ptpDate === prevDayDate) {
+          ptpPrevCount++;
+          ptpPrevAmt += (rec.amt || 0);
+          addMap(ptpPrevMap, rk, ck, 1);
+          addMap(ptpAmtPrevMap, rk, ck, rec.amt || 0);
         }
       }
+
+      const payTodayAmtMap = new Map();
+      const payPrevAmtMap = new Map();
+      const payPrevMoDayAmtMap = new Map();
+      const mtdCurrAmtMap = new Map();
+      const mtdPrevAmtMap = new Map();
+      const dailyPayAmtMap = new Map();
+
+      let payTodayAmt = 0, payPrevAmt = 0, payPrevMoDayAmt = 0;
+      let mtdCurrAmt = 0, mtdCurrCnt = 0, mtdPrevAmt = 0;
 
       for (const rec of filteredPay) {
-        if (rec.payDate) {
-          dailyPayCountMap.set(rec.payDate, (dailyPayCountMap.get(rec.payDate) || 0) + 1);
-        }
+        const d = rec.payDate || "";
+        const amt = rec.amt || 0;
+        if (!d) continue;
+        dailyPayAmtMap.set(d, (dailyPayAmtMap.get(d) || 0) + amt);
         const rk = `${(rec.branch || "").trim()}|${(rec.comcode || "").trim()}|${(rec.bucket || "").trim()}`.toLowerCase();
         const ck = normalizeKey(rec.comcode);
-        if (CURR_DATE && rec.payDate === CURR_DATE) {
-          payCurrTotalCount++;
-          payCurrTotalAmt += (rec.amt || 0);
-          payCurrCountMap.set("exact:" + rk, (payCurrCountMap.get("exact:" + rk) || 0) + 1);
-          payCurrCountMap.set(ck, (payCurrCountMap.get(ck) || 0) + 1);
-          payCurrAmtMap.set("exact:" + rk, (payCurrAmtMap.get("exact:" + rk) || 0) + (rec.amt || 0));
-          payCurrAmtMap.set(ck, (payCurrAmtMap.get(ck) || 0) + (rec.amt || 0));
+
+        if (refDate && d === refDate) {
+          payTodayAmt += amt;
+          addMap(payTodayAmtMap, rk, ck, amt);
         }
-        if (PREV_DATE && rec.payDate === PREV_DATE) {
-          payPrevTotalCount++;
-          payPrevTotalAmt += (rec.amt || 0);
+        if (prevDayDate && d === prevDayDate) {
+          payPrevAmt += amt;
+          addMap(payPrevAmtMap, rk, ck, amt);
+        }
+        if (prevMonthSameDay && d === prevMonthSameDay) {
+          payPrevMoDayAmt += amt;
+          addMap(payPrevMoDayAmtMap, rk, ck, amt);
+        }
+        if (currMtdStart && refDate && d >= currMtdStart && d <= refDate) {
+          mtdCurrAmt += amt; mtdCurrCnt++;
+          addMap(mtdCurrAmtMap, rk, ck, amt);
+        }
+        if (prevMtdStart && prevMonthRef && d >= prevMtdStart && d <= prevMonthRef) {
+          mtdPrevAmt += amt;
+          addMap(mtdPrevAmtMap, rk, ck, amt);
         }
       }
 
-      const totalAcc = rows.reduce((s, r) => s + (r.acc || 0), 0);
-      const totalTarget = rows.reduce((s, r) => s + (r.target || 0), 0);
-      const totalDec = rows.reduce((s, r) => s + (r.pay_dec || 0), 0);
-      const totalNov = rows.reduce((s, r) => s + (r.pay_nov || 0), 0);
-      const totalForecast = rows.reduce((s, r) => s + (r.forecast || 0), 0);
+      // KPIs
+      const accCurrTotal = accCurrSet.size;
+      const accPrevTotal = accPrevSet.size;
+      const accDiff = accCurrTotal - accPrevTotal;
+      document.getElementById("kpiAccWork").textContent = `${fmtNum(accCurrTotal)} บัญชี`;
+      document.getElementById("kpiAccWorkDiff").innerHTML = `เทียบ ${prevDayDate || "-"} (${fmtNum(accPrevTotal)}): <span class="${accDiff >= 0 ? 'pos' : 'neg'}">${accDiff >= 0 ? '+' : ''}${fmtNum(accDiff)}</span>`;
 
-      const hasPrev = Boolean(PREV_DATE);
-      const momPct = totalNov > 0 ? ((totalDec - totalNov) / totalNov) * 100 : 0;
-      const achPct = totalTarget > 0 ? (totalForecast / totalTarget) * 100 : 0;
+      const ptpDiff = ptpCurrCount - ptpPrevCount;
+      document.getElementById("kpiPtpToday").textContent = `${fmtNum(ptpCurrCount)} รายการ`;
+      document.getElementById("kpiPtpDiff").innerHTML = `เพิ่มขึ้นเทียบ ${prevDayDate || "-"} (${fmtNum(ptpPrevCount)}): <span class="${ptpDiff >= 0 ? 'pos' : 'neg'}">${ptpDiff >= 0 ? '+' : ''}${fmtNum(ptpDiff)}</span>`;
 
-      document.getElementById("kpiAcc").textContent = fmtNum(totalAcc);
-      document.getElementById("kpiPortCount").textContent = `${rows.length} พอร์ตที่แสดง`;
-      document.getElementById("kpiPtpToday").textContent = `${fmtNum(currTotalCount)} รายการ`;
-      const ptpDiffEl = document.getElementById("kpiPtpDiff");
-      if (hasPrev) {
-        const diff = currTotalCount - prevTotalCount;
-        const pct = prevTotalCount > 0 ? (diff / prevTotalCount) * 100 : 0;
-        ptpDiffEl.innerHTML = `${CURR_DATE} vs ${PREV_DATE} (${fmtNum(prevTotalCount)}): <span class="${diff >= 0 ? 'pos' : 'neg'}">${diff >= 0 ? '+' : ''}${fmtNum(diff)} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)</span>`;
-        document.getElementById("dateCompareSummary").textContent = `พบ ${AVAILABLE_DATES.length} วันที่มีข้อมูล Work Date`;
-      } else {
-        ptpDiffEl.textContent = CURR_DATE ? `Work Date: ${CURR_DATE}` : "ไม่พบคอลัมน์ Work Date";
-        document.getElementById("dateCompareSummary").textContent = AVAILABLE_DATES.length ? `พบ ${AVAILABLE_DATES.length} วัน` : "";
-      }
+      const ptpAmtDiff = ptpCurrAmt - ptpPrevAmt;
+      document.getElementById("kpiPtpAmtToday").textContent = fmtMoney(ptpCurrAmt);
+      document.getElementById("kpiPtpAmtDiff").innerHTML = `เทียบ ${prevDayDate || "-"} (${fmtMoney(ptpPrevAmt)}): <span class="${ptpAmtDiff >= 0 ? 'pos' : 'neg'}">${ptpAmtDiff >= 0 ? '+' : ''}${fmtMoney(ptpAmtDiff)}</span>`;
 
-      document.getElementById("kpiPayDec").textContent = `${fmtNum(payCurrTotalCount)} รายการ`;
-      const payDiff = payCurrTotalCount - payPrevTotalCount;
-      document.getElementById("kpiMom").innerHTML = hasPrev
-        ? `ยอด ${fmtMoney(payCurrTotalAmt)} | เทียบ ${PREV_DATE} (${fmtNum(payPrevTotalCount)}): <span class="${payDiff >= 0 ? 'pos' : 'neg'}">${payDiff >= 0 ? '+' : ''}${fmtNum(payDiff)}</span>`
-        : `ยอดรวม: ${fmtMoney(payCurrTotalAmt)} (${CURR_DATE})`;
-      document.getElementById("kpiForecast").textContent = fmtMoney(totalForecast);
-      document.getElementById("kpiAch").textContent = `Forecast / Target: ${achPct.toFixed(1)}%`;
+      const diffPrev = payTodayAmt - payPrevAmt;
+      document.getElementById("kpiPayToday").textContent = fmtMoney(payTodayAmt);
+      document.getElementById("kpiPayPrevDiff").innerHTML = `เทียบ ${prevDayDate || "-"} (${fmtMoney(payPrevAmt)}): <span class="${diffPrev >= 0 ? 'pos' : 'neg'}">${diffPrev >= 0 ? '+' : ''}${fmtMoney(diffPrev)}</span>`;
+
+      const diffMoDay = payTodayAmt - payPrevMoDayAmt;
+      document.getElementById("kpiPayPrevMonthDay").textContent = fmtMoney(payPrevMoDayAmt);
+      document.getElementById("kpiPayPrevMonthDayDiff").innerHTML = `${prevMonthSameDay || "-"} | ต่าง: <span class="${diffMoDay >= 0 ? 'pos' : 'neg'}">${diffMoDay >= 0 ? '+' : ''}${fmtMoney(diffMoDay)}</span>`;
+
+      document.getElementById("kpiMtdCurr").textContent = fmtMoney(mtdCurrAmt);
+      document.getElementById("kpiMtdCurrSub").textContent = `${currMtdStart || "-"} ถึง ${refDate || "-"} (${fmtNum(mtdCurrCnt)} รายการ)`;
+
+      const mtdDiff = mtdCurrAmt - mtdPrevAmt;
+      const mtdPct = mtdPrevAmt > 0 ? (mtdDiff / mtdPrevAmt) * 100 : 0;
+      document.getElementById("kpiMtdDiff").innerHTML = `<span class="${mtdDiff >= 0 ? 'pos' : 'neg'}">${mtdDiff >= 0 ? '+' : ''}${fmtMoney(mtdDiff)} (${mtdPct >= 0 ? '+' : ''}${mtdPct.toFixed(1)}%)</span>`;
+      document.getElementById("kpiMtdPrevSub").textContent = `MTD เดือนก่อน (${prevMtdStart || "-"}..${prevMonthRef || "-"}): ${fmtMoney(mtdPrevAmt)}`;
+
+      document.getElementById("dateCompareSummary").textContent = `วันก่อนหน้า: ${prevDayDate || "-"} | วันเดียวเดือนก่อน: ${prevMonthSameDay || "-"} | MTD: ${currMtdStart || "-"}..${refDate || "-"}`;
+
+      const getVal = (mp, r) => {
+        const ek = "exact:" + rowKey(r);
+        const ck = normalizeKey(r.comcode);
+        return mp.has(ek) ? mp.get(ek) : (mp.get(ck) || 0);
+      };
 
       const tbody = document.getElementById("tableBody");
       tbody.innerHTML = rows.map(r => {
-        const ach = r.target > 0 ? (r.forecast / r.target) * 100 : 0;
-        const pillClass = ach >= 80 ? "pill-ok" : ach >= 50 ? "pill-mid" : "pill-low";
-        const ek = "exact:" + rowKey(r);
-        const ck = normalizeKey(r.comcode);
-        const cCurr = currCountMap.has(ek) ? currCountMap.get(ek) : (currCountMap.get(ck) || 0);
-        const cPrev = hasPrev ? (prevCountMap.has(ek) ? prevCountMap.get(ek) : (prevCountMap.get(ck) || 0)) : null;
-        const ptpDiffVal = hasPrev ? (cCurr - cPrev) : null;
-        const ptpDiffStr = ptpDiffVal !== null
-          ? `<span class="${ptpDiffVal >= 0 ? 'pos' : 'neg'}">${ptpDiffVal >= 0 ? '+' : ''}${fmtNum(ptpDiffVal)}</span>`
-          : "-";
-        const ptpPctStr = (ptpDiffVal !== null && cPrev > 0)
-          ? `<span class="${ptpDiffVal >= 0 ? 'pos' : 'neg'}">${ptpDiffVal >= 0 ? '+' : ''}${((ptpDiffVal / cPrev) * 100).toFixed(1)}%</span>`
-          : "-";
+        const accW = getVal(accCurrMap, r);
+        const ptpC = getVal(ptpCurrMap, r);
+        const ptpP = getVal(ptpPrevMap, r);
+        const ptpInc = ptpC - ptpP;
+        const ptpAmt = getVal(ptpAmtCurrMap, r);
+        const payT = getVal(payTodayAmtMap, r);
+        const payP = getVal(payPrevAmtMap, r);
+        const payPM = getVal(payPrevMoDayAmtMap, r);
+        const mtdC = getVal(mtdCurrAmtMap, r);
+        const mtdP = getVal(mtdPrevAmtMap, r);
+        const mtdD = mtdC - mtdP;
 
         return `
           <tr>
             <td>${r.branch || "-"}</td>
             <td><strong>${r.comcode || "-"}</strong></td>
             <td>${r.bucket || "-"}</td>
-            <td class="num">${fmtNum(r.acc)}</td>
-            <td class="num">${fmtNum(cCurr)}</td>
-            <td class="num">${hasPrev ? fmtNum(cPrev) : "-"}</td>
-            <td class="num">${ptpDiffStr}</td>
-            <td class="num">${fmtNum(payCurrCountMap.has(ek) ? payCurrCountMap.get(ek) : (payCurrCountMap.get(ck) || 0))}</td>
-            <td class="num">${fmtMoney(payCurrAmtMap.has(ek) ? payCurrAmtMap.get(ek) : (payCurrAmtMap.get(ck) || 0))}</td>
-            <td class="num">${fmtMoney(r.forecast)}</td>
-            <td class="num"><span class="pill ${pillClass}">${ach.toFixed(1)}%</span></td>
+            <td class="num">${fmtNum(accW)}</td>
+            <td class="num">${fmtNum(ptpC)}</td>
+            <td class="num"><span class="${ptpInc >= 0 ? 'pos' : 'neg'}">${ptpInc >= 0 ? '+' : ''}${fmtNum(ptpInc)}</span></td>
+            <td class="num">${fmtMoney(ptpAmt)}</td>
+            <td class="num">${fmtMoney(payT)}</td>
+            <td class="num">${fmtMoney(payP)}</td>
+            <td class="num">${fmtMoney(payPM)}</td>
+            <td class="num">${fmtMoney(mtdC)}</td>
+            <td class="num">${fmtMoney(mtdP)}</td>
+            <td class="num"><span class="${mtdD >= 0 ? 'pos' : 'neg'}">${mtdD >= 0 ? '+' : ''}${fmtMoney(mtdD)}</span></td>
           </tr>
         `;
       }).join("");
 
-      const sortedDates = [...new Set([...dailyCountMap.keys(), ...dailyPayCountMap.keys()])].sort();
+      const sortedDates = [...dailyPayAmtMap.keys()].sort().slice(-14);
       if (ptpChart) ptpChart.destroy();
       ptpChart = new Chart(document.getElementById("ptpChart"), {
         type: "bar",
         data: {
           labels: sortedDates,
           datasets: [
-            { label: "PTP Date (รายการ)", data: sortedDates.map(d => dailyCountMap.get(d) || 0), backgroundColor: "#7c3aed" },
-            { label: "Payment Date (รายการ)", data: sortedDates.map(d => dailyPayCountMap.get(d) || 0), backgroundColor: "#059669" }
+            { label: "Payment รายวัน (฿)", data: sortedDates.map(d => dailyPayAmtMap.get(d) || 0), backgroundColor: "#059669" }
           ]
         },
-        options: { responsive: true, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }
+        options: { responsive: true, scales: { y: { beginAtZero: true } } }
       });
 
-      const portCompare = rows.map(r => {
-        const ek = "exact:" + rowKey(r);
-        const ck = normalizeKey(r.comcode);
-        const cCurr = currCountMap.has(ek) ? currCountMap.get(ek) : (currCountMap.get(ck) || 0);
-        const cPrev = hasPrev ? (prevCountMap.has(ek) ? prevCountMap.get(ek) : (prevCountMap.get(ck) || 0)) : 0;
-        return { label: r.comcode, curr: cCurr, prev: cPrev };
-      }).sort((a, b) => (b.curr - a.curr)).slice(0, 12);
+      const portMtd = rows.map(r => ({
+        label: r.comcode,
+        curr: getVal(mtdCurrAmtMap, r),
+        prev: getVal(mtdPrevAmtMap, r)
+      })).sort((a, b) => b.curr - a.curr).slice(0, 12);
 
       if (momChart) momChart.destroy();
-      const portDatasets = [
-        { label: `วันหลัก (${CURR_DATE || "-"})`, data: portCompare.map(x => x.curr), backgroundColor: "#1d4ed8" }
-      ];
-      if (hasPrev) {
-        portDatasets.push({ label: `วันเทียบ (${PREV_DATE})`, data: portCompare.map(x => x.prev), backgroundColor: "#94a3b8" });
-      }
       momChart = new Chart(document.getElementById("momChart"), {
         type: "bar",
-        data: { labels: portCompare.map(x => x.label), datasets: portDatasets },
-        options: { responsive: true, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }
+        data: {
+          labels: portMtd.map(x => x.label),
+          datasets: [
+            { label: "MTD เดือนนี้ (฿)", data: portMtd.map(x => x.curr), backgroundColor: "#1d4ed8" },
+            { label: "MTD เดือนก่อน (฿)", data: portMtd.map(x => x.prev), backgroundColor: "#94a3b8" }
+          ]
+        },
+        options: { responsive: true, scales: { y: { beginAtZero: true } } }
       });
     }
 
