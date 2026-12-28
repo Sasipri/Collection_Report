@@ -457,6 +457,7 @@
         let ptpMatched = 0;
         let ptpRowsCount = 0;
         const ptpRecords = [];
+        const payRecords = [];
         if (ptpName) {
           const ptpGrid = XLSX.utils.sheet_to_json(wb.Sheets[ptpName], { header: 1, defval: null });
           if (ptpGrid.length > 1) {
@@ -560,7 +561,6 @@
         const payName = findSheet(wb, ["payment", "pay"]);
         let payMatched = 0;
         let payRowsCount = 0;
-        const payRecords = [];
         if (payName) {
           const payGrid = XLSX.utils.sheet_to_json(wb.Sheets[payName], { header: 1, defval: null });
           if (payGrid.length > 1) {
