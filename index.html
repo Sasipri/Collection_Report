@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Collection Performance & PTP Comparison Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg: #f4f6fb;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --primary: #1d4ed8;
+      --success: #059669;
+      --warning: #d97706;
+      --danger: #dc2626;
+      --purple: #7c3aed;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+      color: #fff;
+      padding: 20px 28px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 20px; font-weight: 700; }
+    header p { margin: 4px 0 0; font-size: 13px; color: #cbd5e1; }
+    .badge {
+      background: rgba(255,255,255,0.14);
+      border: 1px solid rgba(255,255,255,0.25);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+    }
+    .container { max-width: 1440px; margin: 0 auto; padding: 20px 24px 48px; }
+    .toolbar {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+    .filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    select, input[type="search"] {
+      padding: 8px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 13px;
+      background: #fff;
+      color: var(--text);
+    }
+    .btn-group { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .upload-btn {
+      background: var(--primary);
+      color: #fff;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: none;
+    }
+    .upload-btn.secondary { background: var(--purple); }
+    .upload-btn:hover { opacity: 0.92; }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .kpi {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+    .kpi .label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .kpi .value { font-size: 22px; font-weight: 700; }
+    .kpi .sub { font-size: 12px; margin-top: 6px; color: var(--muted); }
+    .pos { color: var(--success); }
+    .neg { color: var(--danger); }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      margin-bottom: 18px;
+    }
+    .card h3 { margin: 0 0 12px; font-size: 15px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td {
+      padding: 10px 10px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      white-space: nowrap;
+    }
+    th { background: #f8fafc; color: #334155; font-weight: 600; position: sticky; top: 0; }
+    td.num, th.num { text-align: right; }
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .pill-ok { background: #dcfce7; color: #166534; }
+    .pill-mid { background: #fef3c7; color: #92400e; }
+    .pill-low { background: #fee2e2; color: #991b1b; }
+    .note { font-size: 12px; color: var(--muted); margin-top: 10px; }
+    .compare-banner {
+      background: #f5f3ff;
+      border: 1px solid #ddd6fe;
+      color: #4c1d95;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      margin-bottom: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .clear-btn {
+      background: #fff;
+      border: 1px solid #c4b5fd;
+      color: #5b21b6;
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Collection & Daily PTP Comparison Dashboard</h1>
+      <p>เปรียบเทียบผลงานรายพอร์ต พร้อมระบบเทียบ PTP ระหว่างวัน (วันนี้ vs เมื่อวาน)</p>
+    </div>
+    <div class="badge" id="statusBadge">รออัปโหลดไฟล์ Excel</div>
+  </header>
+
+  <div class="container">
+    <div class="toolbar">
+      <div class="filters">
+        <select id="branchFilter">
+          <option value="ALL">ทุกสาขา (All Branches)</option>
+        </select>
+        <input type="search" id="searchInput" placeholder="ค้นหา Comcode / Bucket..." />
+      </div>
+      <div class="btn-group">
+        <label class="upload-btn">
+          อัปโหลดไฟล์วันนี้ (.xlsx)
+          <input type="file" id="todayInput" accept=".xlsx,.xls" hidden />
+        </label>
+        <label class="upload-btn secondary">
+          อัปโหลดไฟล์เมื่อวาน (.xlsx) เพื่อเทียบ PTP
+          <input type="file" id="prevInput" accept=".xlsx,.xls" hidden />
+        </label>
+      </div>
+    </div>
+
+    <div class="compare-banner" id="compareBanner" style="display:none;">
+      <span id="compareText"></span>
+      <button class="clear-btn" id="clearPrevBtn">ล้างไฟล์เมื่อวาน</button>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi">
+        <div class="label">จำนวนบัญชีรวม (Accounts)</div>
+        <div class="value" id="kpiAcc">-</div>
+        <div class="sub" id="kpiPortCount">-</div>
+      </div>
+      <div class="kpi">
+        <div class="label">PTP วันนี้ (Today)</div>
+        <div class="value" id="kpiPtpToday">-</div>
+        <div class="sub" id="kpiPtpDiff">อัปโหลดไฟล์เมื่อวานเพื่อเทียบรายวัน</div>
+      </div>
+      <div class="kpi">
+        <div class="label">ยอดจัดเก็บ Dec (AMT.Collect)</div>
+        <div class="value" id="kpiPayDec">-</div>
+        <div class="sub" id="kpiMom">-</div>
+      </div>
+      <div class="kpi">
+        <div class="label">คาดการณ์สิ้นเดือน (Forecast M-End)</div>
+        <div class="value" id="kpiForecast">-</div>
+        <div class="sub" id="kpiAch">-</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>เปรียบเทียบ PTP รายพอร์ต: วันนี้ vs เมื่อวาน (Top 12)</h3>
+        <canvas id="ptpChart" height="220"></canvas>
+      </div>
+      <div class="card">
+        <h3>เปรียบเทียบ Payment Dec vs Payment Nov (Top 12)</h3>
+        <canvas id="momChart" height="220"></canvas>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>ตารางสรุปพอร์ต / เปรียบเทียบ PTP ระหว่างวัน</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Branch</th>
+              <th>Comcode</th>
+              <th>Bucket</th>
+              <th class="num">Acc.</th>
+              <th class="num">PTP วันนี้</th>
+              <th class="num">PTP เมื่อวาน</th>
+              <th class="num">ส่วนต่าง PTP (฿)</th>
+              <th class="num">PTP %</th>
+              <th class="num">Payment Dec</th>
+              <th class="num">Forecast M-End</th>
+              <th class="num">% Ach</th>
+            </tr>
+          </thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+      </div>
+      <div class="note">หมายเหตุ: อัปโหลดไฟล์ Excel ของ "เมื่อวาน" (หรือวันก่อนหน้า) ที่ปุ่มสีม่วงเพื่อเปรียบเทียบยอด PTP แบบรายวันได้ทันที ระบบจะจับคู่พอร์ตจาก <strong>Branch + Comcode + Bucket</strong> โดยอัตโนมัติ (คำนวณในเบราว์เซอร์ชั่วคราว)</div>
+    </div>
+  </div>
+
+  <script>
+    let TODAY_DATA = [];
+    let PREV_DATA = null;
+    let PREV_LABEL = "";
+    let ptpChart, momChart;
+
+    const fmtNum = (n) => Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: 0 });
+    const fmtMoney = (n) => "฿" + Number(n || 0).toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const rowKey = (r) => `${(r.branch || "").trim()}|${(r.comcode || "").trim()}|${(r.bucket || "").trim()}`.toLowerCase();
+
+    function parseExcelSummary(file) {
+      return file.arrayBuffer().then(buf => {
+        const wb = XLSX.read(buf, { type: "array" });
+        const sheetName = wb.SheetNames.find(n => n.trim().toLowerCase() === "summary") || wb.SheetNames[0];
+        const ws = wb.Sheets[sheetName];
+        const grid = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null });
+        const num = (v) => {
+          if (v === null || v === undefined || v === "") return 0;
+          const n = Number(String(v).replace(/,/g, "").trim());
+          return Number.isFinite(n) ? n : 0;
+        };
+        let curBranch = "";
+        const parsed = [];
+        for (let i = 3; i < grid.length; i++) {
+          const r = grid[i] || [];
+          if (r[1]) curBranch = String(r[1]).trim();
+          const prod = r[2] ? String(r[2]).trim() : "";
+          if (!prod || prod.toLowerCase().startsWith("summary") || prod === "Product\nComcode" || curBranch === "Branch\nสาขา") continue;
+          parsed.push({
+            branch: curBranch,
+            comcode: prod,
+            bucket: r[3] ? String(r[3]).trim() : "",
+            acc: Math.round(num(r[4])),
+            os_balance: num(r[5]),
+            target: num(r[6]),
+            ptp_today: num(r[9]),
+            conf_today: num(r[10]),
+            pay_dec: num(r[11]),
+            pay_nov: num(r[14]),
+            forecast: num(r[25])
+          });
+        }
+        return parsed;
+      });
+    }
+
+    function populateBranches() {
+      const sel = document.getElementById("branchFilter");
+      const current = sel.value;
+      const branches = [...new Set(TODAY_DATA.map(r => r.branch).filter(Boolean))].sort();
+      sel.innerHTML = '<option value="ALL">ทุกสาขา (All Branches)</option>' +
+        branches.map(b => `<option value="${b}">${b}</option>`).join("");
+      if (branches.includes(current)) sel.value = current;
+    }
+
+    function getFiltered() {
+      const branch = document.getElementById("branchFilter").value;
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      const prevMap = new Map();
+      if (PREV_DATA) {
+        PREV_DATA.forEach(p => prevMap.set(rowKey(p), p));
+      }
+      return TODAY_DATA.filter(r => {
+        const matchB = branch === "ALL" || r.branch === branch;
+        const matchQ = !q || (r.comcode || "").toLowerCase().includes(q) || (r.bucket || "").toLowerCase().includes(q);
+        return matchB && matchQ;
+      }).map(r => {
+        const prev = prevMap.get(rowKey(r));
+        const ptpPrev = prev ? (prev.ptp_today || 0) : null;
+        return { ...r, ptp_prev: ptpPrev };
+      });
+    }
+
+    function render() {
+      const rows = getFiltered();
+      if (TODAY_DATA.length === 0) {
+        document.getElementById("kpiAcc").textContent = "-";
+        document.getElementById("kpiPortCount").textContent = "ยังไม่มีข้อมูล";
+        document.getElementById("kpiPtpToday").textContent = "-";
+        document.getElementById("kpiPtpDiff").textContent = "อัปโหลดไฟล์วันนี้และเมื่อวานเพื่อเทียบรายวัน";
+        document.getElementById("kpiPayDec").textContent = "-";
+        document.getElementById("kpiMom").textContent = "-";
+        document.getElementById("kpiForecast").textContent = "-";
+        document.getElementById("kpiAch").textContent = "-";
+        document.getElementById("tableBody").innerHTML = '<tr><td colspan="11" style="text-align:center; padding: 32px; color: #64748b;">ยังไม่มีข้อมูล — กรุณากดปุ่ม <strong>"อัปโหลดไฟล์วันนี้ (.xlsx)"</strong> ด้านบนเพื่อแสดงผล (ข้อมูลจะถูกคำนวณในเบราว์เซอร์ของคุณเท่านั้น ไม่มีการส่งขึ้นเซิร์ฟเวอร์)</td></tr>';
+        if (ptpChart) ptpChart.destroy();
+        if (momChart) momChart.destroy();
+        return;
+      }
+
+      const totalAcc = rows.reduce((s, r) => s + (r.acc || 0), 0);
+      const totalTarget = rows.reduce((s, r) => s + (r.target || 0), 0);
+      const totalPtpToday = rows.reduce((s, r) => s + (r.ptp_today || 0), 0);
+      const totalDec = rows.reduce((s, r) => s + (r.pay_dec || 0), 0);
+      const totalNov = rows.reduce((s, r) => s + (r.pay_nov || 0), 0);
+      const totalForecast = rows.reduce((s, r) => s + (r.forecast || 0), 0);
+
+      const hasPrev = PREV_DATA !== null;
+      const totalPtpPrev = hasPrev ? rows.reduce((s, r) => s + (r.ptp_prev || 0), 0) : null;
+
+      const momPct = totalNov > 0 ? ((totalDec - totalNov) / totalNov) * 100 : 0;
+      const achPct = totalTarget > 0 ? (totalForecast / totalTarget) * 100 : 0;
+
+      document.getElementById("kpiAcc").textContent = fmtNum(totalAcc);
+      document.getElementById("kpiPortCount").textContent = `${rows.length} พอร์ตที่แสดง`;
+      document.getElementById("kpiPtpToday").textContent = fmtMoney(totalPtpToday);
+      const ptpDiffEl = document.getElementById("kpiPtpDiff");
+      if (hasPrev) {
+        const diff = totalPtpToday - totalPtpPrev;
+        const pct = totalPtpPrev > 0 ? (diff / totalPtpPrev) * 100 : 0;
+        ptpDiffEl.innerHTML = `เทียบเมื่อวาน (${fmtMoney(totalPtpPrev)}): <span class="${diff >= 0 ? 'pos' : 'neg'}">${diff >= 0 ? '+' : ''}${fmtMoney(diff)} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)</span>`;
+      } else {
+        ptpDiffEl.textContent = "อัปโหลดไฟล์เมื่อวานเพื่อเทียบรายวัน";
+      }
+
+      document.getElementById("kpiPayDec").textContent = fmtMoney(totalDec);
+      document.getElementById("kpiMom").innerHTML = `เทียบ Nov: <span class="${momPct >= 0 ? 'pos' : 'neg'}">${momPct >= 0 ? '+' : ''}${momPct.toFixed(1)}%</span>`;
+      document.getElementById("kpiForecast").textContent = fmtMoney(totalForecast);
+      document.getElementById("kpiAch").textContent = `Forecast / Target: ${achPct.toFixed(1)}%`;
+
+      const tbody = document.getElementById("tableBody");
+      tbody.innerHTML = rows.map(r => {
+        const ach = r.target > 0 ? (r.forecast / r.target) * 100 : 0;
+        const pillClass = ach >= 80 ? "pill-ok" : ach >= 50 ? "pill-mid" : "pill-low";
+        const ptpPrev = hasPrev && r.ptp_prev !== null ? fmtMoney(r.ptp_prev) : "-";
+        const ptpDiffVal = hasPrev && r.ptp_prev !== null ? (r.ptp_today - r.ptp_prev) : null;
+        const ptpDiffStr = ptpDiffVal !== null
+          ? `<span class="${ptpDiffVal >= 0 ? 'pos' : 'neg'}">${ptpDiffVal >= 0 ? '+' : ''}${fmtMoney(ptpDiffVal)}</span>`
+          : "-";
+        const ptpPctStr = (ptpDiffVal !== null && r.ptp_prev > 0)
+          ? `<span class="${ptpDiffVal >= 0 ? 'pos' : 'neg'}">${ptpDiffVal >= 0 ? '+' : ''}${((ptpDiffVal / r.ptp_prev) * 100).toFixed(1)}%</span>`
+          : "-";
+
+        return `
+          <tr>
+            <td>${r.branch || "-"}</td>
+            <td><strong>${r.comcode || "-"}</strong></td>
+            <td>${r.bucket || "-"}</td>
+            <td class="num">${fmtNum(r.acc)}</td>
+            <td class="num">${fmtMoney(r.ptp_today)}</td>
+            <td class="num">${ptpPrev}</td>
+            <td class="num">${ptpDiffStr}</td>
+            <td class="num">${ptpPctStr}</td>
+            <td class="num">${fmtMoney(r.pay_dec)}</td>
+            <td class="num">${fmtMoney(r.forecast)}</td>
+            <td class="num"><span class="pill ${pillClass}">${ach.toFixed(1)}%</span></td>
+          </tr>
+        `;
+      }).join("");
+
+      const topPtp = [...rows].sort((a, b) => (b.ptp_today || 0) - (a.ptp_today || 0)).slice(0, 12);
+      const ptpLabels = topPtp.map(r => r.comcode);
+      if (ptpChart) ptpChart.destroy();
+      const ptpDatasets = [
+        { label: "PTP วันนี้", data: topPtp.map(r => r.ptp_today || 0), backgroundColor: "#7c3aed" }
+      ];
+      if (hasPrev) {
+        ptpDatasets.push({ label: "PTP เมื่อวาน", data: topPtp.map(r => r.ptp_prev || 0), backgroundColor: "#cbd5e1" });
+      }
+      ptpChart = new Chart(document.getElementById("ptpChart"), {
+        type: "bar",
+        data: { labels: ptpLabels, datasets: ptpDatasets },
+        options: { responsive: true, scales: { y: { beginAtZero: true } } }
+      });
+
+      const topMom = [...rows].sort((a, b) => (b.pay_dec || 0) - (a.pay_dec || 0)).slice(0, 12);
+      if (momChart) momChart.destroy();
+      momChart = new Chart(document.getElementById("momChart"), {
+        type: "bar",
+        data: {
+          labels: topMom.map(r => r.comcode),
+          datasets: [
+            { label: "Payment Dec", data: topMom.map(r => r.pay_dec), backgroundColor: "#1d4ed8" },
+            { label: "Payment Nov", data: topMom.map(r => r.pay_nov), backgroundColor: "#94a3b8" }
+          ]
+        },
+        options: { responsive: true, scales: { y: { beginAtZero: true } } }
+      });
+    }
+
+    document.getElementById("branchFilter").addEventListener("change", render);
+    document.getElementById("searchInput").addEventListener("input", render);
+
+    document.getElementById("todayInput").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const parsed = await parseExcelSummary(file);
+      if (parsed.length) {
+        TODAY_DATA = parsed;
+        document.getElementById("statusBadge").textContent = "วันนี้: " + file.name;
+        populateBranches();
+        render();
+      }
+    });
+
+    document.getElementById("prevInput").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const parsed = await parseExcelSummary(file);
+      if (parsed.length) {
+        PREV_DATA = parsed;
+        PREV_LABEL = file.name;
+        document.getElementById("compareText").textContent = `กำลังเปรียบเทียบ PTP กับไฟล์เมื่อวาน: ${file.name}`;
+        document.getElementById("compareBanner").style.display = "flex";
+        render();
+      }
+    });
+
+    document.getElementById("clearPrevBtn").addEventListener("click", () => {
+      PREV_DATA = null;
+      PREV_LABEL = "";
+      document.getElementById("prevInput").value = "";
+      document.getElementById("compareBanner").style.display = "none";
+      render();
+    });
+
+    populateBranches();
+    render();
+  </script>
+</body>
+</html>
