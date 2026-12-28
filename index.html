@@ -263,17 +263,60 @@
     const fmtMoney = (n) => "฿" + Number(n || 0).toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const rowKey = (r) => `${(r.branch || "").trim()}|${(r.comcode || "").trim()}|${(r.bucket || "").trim()}`.toLowerCase();
 
+    function findSheet(wb, keywords) {
+      for (const kw of keywords) {
+        const match = wb.SheetNames.find(n => n.trim().toLowerCase() === kw.toLowerCase());
+        if (match) return match;
+      }
+      for (const kw of keywords) {
+        const match = wb.SheetNames.find(n => n.trim().toLowerCase().includes(kw.toLowerCase()));
+        if (match) return match;
+      }
+      return null;
+    }
+
+    function normalizeKey(v) {
+      return String(v || "").replace(/\s+/g, "").trim().toLowerCase();
+    }
+
+    function parseExcelNumber(v) {
+      if (v === null || v === undefined || v === "") return 0;
+      const n = Number(String(v).replace(/,/g, "").trim());
+      return Number.isFinite(n) ? n : 0;
+    }
+
+    function findHeaderCol(headerRow, candidates) {
+      for (let c = 0; c < headerRow.length; c++) {
+        const h = String(headerRow[c] || "").replace(/\s+/g, " ").trim().toLowerCase();
+        if (!h) continue;
+        for (const cand of candidates) {
+          if (h === cand.toLowerCase() || h.includes(cand.toLowerCase())) return c;
+        }
+      }
+      return -1;
+    }
+
+    function parseExcelDateToYMD(v) {
+      if (!v) return null;
+      if (typeof v === "number") {
+        const d = new Date(Math.round((v - 25569) * 86400 * 1000));
+        if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+      }
+      const s = String(v).trim();
+      const d = new Date(s);
+      if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+      return null;
+    }
+
     function parseExcelSummary(file) {
       return file.arrayBuffer().then(buf => {
         const wb = XLSX.read(buf, { type: "array" });
-        const sheetName = wb.SheetNames.find(n => n.trim().toLowerCase() === "summary") || wb.SheetNames[0];
-        const ws = wb.Sheets[sheetName];
-        const grid = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null });
-        const num = (v) => {
-          if (v === null || v === undefined || v === "") return 0;
-          const n = Number(String(v).replace(/,/g, "").trim());
-          return Number.isFinite(n) ? n : 0;
-        };
+
+        // 1) Read Summary sheet as the base structure (Branch, Comcode, Bucket, Acc, Target, Forecast, etc.)
+        const summaryName = findSheet(wb, ["summary"]) || wb.SheetNames[0];
+        const wsSummary = wb.Sheets[summaryName];
+        const grid = XLSX.utils.sheet_to_json(wsSummary, { header: 1, defval: null });
+
         let curBranch = "";
         const parsed = [];
         for (let i = 3; i < grid.length; i++) {
@@ -281,20 +324,122 @@
           if (r[1]) curBranch = String(r[1]).trim();
           const prod = r[2] ? String(r[2]).trim() : "";
           if (!prod || prod.toLowerCase().startsWith("summary") || prod === "Product\nComcode" || curBranch === "Branch\nสาขา") continue;
+          // Skip total/grand total summary rows so we don't double-count
+          if (curBranch.toLowerCase().includes("total") || prod.toLowerCase().includes("grand total")) continue;
+
           parsed.push({
             branch: curBranch,
             comcode: prod,
             bucket: r[3] ? String(r[3]).trim() : "",
-            acc: Math.round(num(r[4])),
-            os_balance: num(r[5]),
-            target: num(r[6]),
-            ptp_today: num(r[9]),
-            conf_today: num(r[10]),
-            pay_dec: num(r[11]),
-            pay_nov: num(r[14]),
-            forecast: num(r[25])
+            acc: Math.round(parseExcelNumber(r[4])),
+            os_balance: parseExcelNumber(r[5]),
+            target: parseExcelNumber(r[6]),
+            ptp_today: parseExcelNumber(r[9]),
+            conf_today: parseExcelNumber(r[10]),
+            pay_dec: parseExcelNumber(r[11]),
+            pay_nov: parseExcelNumber(r[14]),
+            forecast: parseExcelNumber(r[25]),
+            _ptp_calc: 0,
+            _conf_calc: 0,
+            _pay_calc: 0
           });
         }
+
+        // Build lookup map by normalized Comcode
+        const byComcode = new Map();
+        parsed.forEach(item => {
+          const k = normalizeKey(item.comcode);
+          if (!byComcode.has(k)) byComcode.set(k, []);
+          byComcode.get(k).push(item);
+        });
+
+        // 2) Calculate from Sheet "PTP" if available
+        const ptpName = findSheet(wb, ["ptp"]);
+        let ptpMatched = 0;
+        if (ptpName) {
+          const ptpGrid = XLSX.utils.sheet_to_json(wb.Sheets[ptpName], { header: 1, defval: null });
+          if (ptpGrid.length > 1) {
+            const h = ptpGrid[0] || [];
+            const colComcode = findHeaderCol(h, ["comcode", "product", "port", "project"]);
+            const colAmt = findHeaderCol(h, ["amount", "amt", "ptp_amt", "ptp amount", "ยอด"]);
+            const colStatus = findHeaderCol(h, ["status", "result", "conf", "type"]);
+
+            if (colComcode >= 0 && colAmt >= 0) {
+              const ptpMap = new Map();
+              const confMap = new Map();
+
+              for (let i = 1; i < ptpGrid.length; i++) {
+                const row = ptpGrid[i] || [];
+                const k = normalizeKey(row[colComcode]);
+                if (!k) continue;
+                const amt = parseExcelNumber(row[colAmt]);
+                if (amt === 0) continue;
+
+                const statusText = colStatus >= 0 ? String(row[colStatus] || "").toLowerCase() : "";
+                if (statusText.includes("conf") || statusText.includes("confirm")) {
+                  confMap.set(k, (confMap.get(k) || 0) + amt);
+                } else {
+                  ptpMap.set(k, (ptpMap.get(k) || 0) + amt);
+                }
+              }
+
+              byComcode.forEach((items, k) => {
+                if (ptpMap.has(k) || confMap.has(k)) {
+                  const ptpVal = ptpMap.get(k) || 0;
+                  const confVal = confMap.get(k) || 0;
+                  items[0].ptp_today = ptpVal;
+                  items[0].conf_today = confVal;
+                  items[0]._ptp_calc = ptpVal;
+                  items[0]._conf_calc = confVal;
+                  ptpMatched++;
+                }
+              });
+            }
+          }
+        }
+
+        // 3) Calculate from Sheet "Payment" if available
+        const payName = findSheet(wb, ["payment", "pay"]);
+        let payMatched = 0;
+        if (payName) {
+          const payGrid = XLSX.utils.sheet_to_json(wb.Sheets[payName], { header: 1, defval: null });
+          if (payGrid.length > 1) {
+            const h = payGrid[0] || [];
+            const colComcode = findHeaderCol(h, ["comcode", "product", "port", "project"]);
+            const colAmt = findHeaderCol(h, ["amount", "amt", "collect", "pay", "payment", "ยอดชำระ", "ยอดเงิน"]);
+
+            if (colComcode >= 0 && colAmt >= 0) {
+              const payMap = new Map();
+              for (let i = 1; i < payGrid.length; i++) {
+                const row = payGrid[i] || [];
+                const k = normalizeKey(row[colComcode]);
+                if (!k) continue;
+                const amt = parseExcelNumber(row[colAmt]);
+                if (amt === 0) continue;
+                payMap.set(k, (payMap.get(k) || 0) + amt);
+              }
+
+              byComcode.forEach((items, k) => {
+                if (payMap.has(k)) {
+                  const payVal = payMap.get(k) || 0;
+                  items[0].pay_dec = payVal;
+                  items[0]._pay_calc = payVal;
+                  payMatched++;
+                }
+              });
+            }
+          }
+        }
+
+        window._LAST_PARSE_INFO = {
+          sheets: wb.SheetNames,
+          summaryName,
+          ptpName,
+          ptpMatched,
+          payName,
+          payMatched
+        };
+
         return parsed;
       });
     }
@@ -442,7 +587,9 @@
       const parsed = await parseExcelSummary(file);
       if (parsed.length) {
         TODAY_DATA = parsed;
-        document.getElementById("statusBadge").textContent = "วันนี้: " + file.name;
+        const info = window._LAST_PARSE_INFO || {};
+        const tags = [info.summaryName ? "Summary" : null, info.ptpName ? `PTP (${info.ptpMatched})` : null, info.payName ? `Payment (${info.payMatched})` : null].filter(Boolean).join(" + ");
+        document.getElementById("statusBadge").textContent = `วันนี้: ${file.name} [${tags || "อ่านชีตเริ่มต้น"}]`;
         populateBranches();
         render();
       }
