@@ -227,7 +227,7 @@
         <div class="sub" id="kpiPayPrevDiff">เทียบวันก่อนหน้า: -</div>
       </div>
       <div class="kpi">
-        <div class="label">Pay เทียบวันเดียวเดือนก่อน</div>
+        <div class="label">Pay เดือนก่อน (หมายเหตุ Pay Nov)</div>
         <div class="value" id="kpiPayPrevMonthDay">-</div>
         <div class="sub" id="kpiPayPrevMonthDayDiff">ส่วนต่าง: -</div>
       </div>
@@ -237,7 +237,7 @@
         <div class="sub" id="kpiMtdCurrSub">จำนวนรายการ: -</div>
       </div>
       <div class="kpi">
-        <div class="label">MTD เดือนก่อน vs เดือนนี้</div>
+        <div class="label">Payment เดือนนี้ vs Pay Nov (จำนวน & ยอด)</div>
         <div class="value" id="kpiMtdDiff">-</div>
         <div class="sub" id="kpiMtdPrevSub">MTD เดือนก่อน: -</div>
       </div>
@@ -571,6 +571,7 @@
             const colBucket = findHeaderCol(h, ["due / bucket", "bucket", "due"]);
             const colPayDate = findHeaderCol(h, ["payment date", "pay date", "paydate", "วันที่ชำระ", "date"]);
             const colPay = findHeaderCol(h, ["payment", "amt.collect", "collect", "revenue"]);
+            const colRemark = findHeaderCol(h, ["หมายเหตุ", "remark", "remarks", "note", "notes", "สถานะ"]);
 
             if (colComcode >= 0 && colPay >= 0) {
               const payMap = new Map();
@@ -584,6 +585,8 @@
                 const payDateStr = colPayDate >= 0 ? parseWorkDate(row[colPayDate]) : "";
                 const amt = parseExcelNumber(row[colPay]);
                 if (amt === 0) continue;
+                const remark = colRemark >= 0 ? String(row[colRemark] || "").trim() : "";
+                const isPayNov = remark.toLowerCase().includes("pay nov");
                 payRowsCount++;
                 payRecords.push({
                   payDate: payDateStr,
@@ -591,6 +594,8 @@
                   comcode: prod,
                   bucket: bk,
                   amt: amt,
+                  remark: remark,
+                  isPayNov: isPayNov,
                   source: "Payment"
                 });
 
@@ -824,15 +829,31 @@
       const dailyPayAmtMap = new Map();
 
       let payTodayAmt = 0, payPrevAmt = 0, payPrevMoDayAmt = 0;
+      let payNovAmt = 0, payNovCnt = 0;
       let mtdCurrAmt = 0, mtdCurrCnt = 0, mtdPrevAmt = 0;
+      const payNovAmtMap = new Map();
+      const payNovCntMap = new Map();
 
       for (const rec of filteredPay) {
         const d = rec.payDate || "";
         const amt = rec.amt || 0;
-        if (!d) continue;
-        dailyPayAmtMap.set(d, (dailyPayAmtMap.get(d) || 0) + amt);
         const rk = `${(rec.branch || "").trim()}|${(rec.comcode || "").trim()}|${(rec.bucket || "").trim()}`.toLowerCase();
         const ck = normalizeKey(rec.comcode);
+
+        // Payment เดือนก่อนหน้า: เฉพาะ sheet Pay และมี "Pay Nov" ในคอลัมน์หมายเหตุ
+        const isPayNovRow = rec.source === "Payment" && (
+          rec.isPayNov || String(rec.remark || "").toLowerCase().includes("pay nov")
+        );
+        if (isPayNovRow) {
+          payNovAmt += amt;
+          payNovCnt++;
+          addMap(payNovAmtMap, rk, ck, amt);
+          addMap(payNovCntMap, rk, ck, 1);
+          addMap(mtdPrevAmtMap, rk, ck, amt);
+        }
+
+        if (!d) continue;
+        dailyPayAmtMap.set(d, (dailyPayAmtMap.get(d) || 0) + amt);
 
         if (refDate && d === refDate) {
           payTodayAmt += amt;
@@ -850,42 +871,42 @@
           mtdCurrAmt += amt; mtdCurrCnt++;
           addMap(mtdCurrAmtMap, rk, ck, amt);
         }
-        if (prevMtdStart && prevMonthRef && d >= prevMtdStart && d <= prevMonthRef) {
-          mtdPrevAmt += amt;
-          addMap(mtdPrevAmtMap, rk, ck, amt);
-        }
       }
+      mtdPrevAmt = payNovAmt;
 
       // KPIs
       const accCurrTotal = accCurrSet.size;
       const accPrevTotal = accPrevSet.size;
       const accDiff = accCurrTotal - accPrevTotal;
+      const accPct = accPrevTotal > 0 ? (accDiff / accPrevTotal) * 100 : 0;
       document.getElementById("kpiAccWork").textContent = `${fmtNum(accCurrTotal)} บัญชี`;
-      document.getElementById("kpiAccWorkDiff").innerHTML = `เทียบ ${prevDayDate || "-"} (${fmtNum(accPrevTotal)}): <span class="${accDiff >= 0 ? 'pos' : 'neg'}">${accDiff >= 0 ? '+' : ''}${fmtNum(accDiff)}</span>`;
+      document.getElementById("kpiAccWorkDiff").innerHTML = `เพิ่มขึ้นจาก ${prevDayDate || "-"} (${fmtNum(accPrevTotal)}): <span class="${accDiff >= 0 ? 'pos' : 'neg'}">${accDiff >= 0 ? '+' : ''}${fmtNum(accDiff)} (${accPct >= 0 ? '+' : ''}${accPct.toFixed(1)}%)</span>`;
 
       const ptpDiff = ptpCurrCount - ptpPrevCount;
+      const ptpCntPct = ptpPrevCount > 0 ? (ptpDiff / ptpPrevCount) * 100 : 0;
       document.getElementById("kpiPtpToday").textContent = `${fmtNum(ptpCurrCount)} รายการ`;
-      document.getElementById("kpiPtpDiff").innerHTML = `เพิ่มขึ้นเทียบ ${prevDayDate || "-"} (${fmtNum(ptpPrevCount)}): <span class="${ptpDiff >= 0 ? 'pos' : 'neg'}">${ptpDiff >= 0 ? '+' : ''}${fmtNum(ptpDiff)}</span>`;
+      document.getElementById("kpiPtpDiff").innerHTML = `เทียบ ${prevDayDate || "-"} (${fmtNum(ptpPrevCount)}): <span class="${ptpDiff >= 0 ? 'pos' : 'neg'}">${ptpDiff >= 0 ? '+' : ''}${fmtNum(ptpDiff)} (${ptpCntPct >= 0 ? '+' : ''}${ptpCntPct.toFixed(1)}%)</span>`;
 
       const ptpAmtDiff = ptpCurrAmt - ptpPrevAmt;
+      const ptpAmtPct = ptpPrevAmt > 0 ? (ptpAmtDiff / ptpPrevAmt) * 100 : 0;
       document.getElementById("kpiPtpAmtToday").textContent = fmtMoney(ptpCurrAmt);
-      document.getElementById("kpiPtpAmtDiff").innerHTML = `เทียบ ${prevDayDate || "-"} (${fmtMoney(ptpPrevAmt)}): <span class="${ptpAmtDiff >= 0 ? 'pos' : 'neg'}">${ptpAmtDiff >= 0 ? '+' : ''}${fmtMoney(ptpAmtDiff)}</span>`;
+      document.getElementById("kpiPtpAmtDiff").innerHTML = `เทียบ ${prevDayDate || "-"} (${fmtMoney(ptpPrevAmt)}): <span class="${ptpAmtDiff >= 0 ? 'pos' : 'neg'}">${ptpAmtDiff >= 0 ? '+' : ''}${fmtMoney(ptpAmtDiff)} (${ptpAmtPct >= 0 ? '+' : ''}${ptpAmtPct.toFixed(1)}%)</span>`;
 
       const diffPrev = payTodayAmt - payPrevAmt;
       document.getElementById("kpiPayToday").textContent = fmtMoney(payTodayAmt);
       document.getElementById("kpiPayPrevDiff").innerHTML = `เทียบ ${prevDayDate || "-"} (${fmtMoney(payPrevAmt)}): <span class="${diffPrev >= 0 ? 'pos' : 'neg'}">${diffPrev >= 0 ? '+' : ''}${fmtMoney(diffPrev)}</span>`;
 
-      const diffMoDay = payTodayAmt - payPrevMoDayAmt;
-      document.getElementById("kpiPayPrevMonthDay").textContent = fmtMoney(payPrevMoDayAmt);
-      document.getElementById("kpiPayPrevMonthDayDiff").innerHTML = `${prevMonthSameDay || "-"} | ต่าง: <span class="${diffMoDay >= 0 ? 'pos' : 'neg'}">${diffMoDay >= 0 ? '+' : ''}${fmtMoney(diffMoDay)}</span>`;
+      document.getElementById("kpiPayPrevMonthDay").textContent = `${fmtNum(payNovCnt)} รายการ`;
+      document.getElementById("kpiPayPrevMonthDayDiff").innerHTML = `ยอด Pay Nov: <strong>${fmtMoney(payNovAmt)}</strong>`;
 
       document.getElementById("kpiMtdCurr").textContent = fmtMoney(mtdCurrAmt);
       document.getElementById("kpiMtdCurrSub").textContent = `${currMtdStart || "-"} ถึง ${refDate || "-"} (${fmtNum(mtdCurrCnt)} รายการ)`;
 
+      const mtdCntDiff = mtdCurrCnt - payNovCnt;
       const mtdDiff = mtdCurrAmt - mtdPrevAmt;
       const mtdPct = mtdPrevAmt > 0 ? (mtdDiff / mtdPrevAmt) * 100 : 0;
-      document.getElementById("kpiMtdDiff").innerHTML = `<span class="${mtdDiff >= 0 ? 'pos' : 'neg'}">${mtdDiff >= 0 ? '+' : ''}${fmtMoney(mtdDiff)} (${mtdPct >= 0 ? '+' : ''}${mtdPct.toFixed(1)}%)</span>`;
-      document.getElementById("kpiMtdPrevSub").textContent = `MTD เดือนก่อน (${prevMtdStart || "-"}..${prevMonthRef || "-"}): ${fmtMoney(mtdPrevAmt)}`;
+      document.getElementById("kpiMtdDiff").innerHTML = `<span class="${mtdCntDiff >= 0 ? 'pos' : 'neg'}">${mtdCntDiff >= 0 ? '+' : ''}${fmtNum(mtdCntDiff)} รายการ</span> | <span class="${mtdDiff >= 0 ? 'pos' : 'neg'}">${mtdDiff >= 0 ? '+' : ''}${fmtMoney(mtdDiff)} (${mtdPct >= 0 ? '+' : ''}${mtdPct.toFixed(1)}%)</span>`;
+      document.getElementById("kpiMtdPrevSub").textContent = `Pay Nov (sheet Pay): ${fmtNum(payNovCnt)} รายการ / ${fmtMoney(payNovAmt)}`;
 
       document.getElementById("dateCompareSummary").textContent = `วันก่อนหน้า: ${prevDayDate || "-"} | วันเดียวเดือนก่อน: ${prevMonthSameDay || "-"} | MTD: ${currMtdStart || "-"}..${refDate || "-"}`;
 
