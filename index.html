@@ -296,23 +296,31 @@
       return -1;
     }
 
-    function parseExcelDateToYMD(v) {
-      if (!v) return null;
-      if (typeof v === "number") {
-        const d = new Date(Math.round((v - 25569) * 86400 * 1000));
-        if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+    function detectHeaderRow(grid, maxScan = 6) {
+      let bestIdx = 0;
+      let bestScore = -1;
+      for (let r = 0; r < Math.min(maxScan, grid.length); r++) {
+        const row = grid[r] || [];
+        const joined = row.map(x => String(x || "").toLowerCase()).join(" ");
+        let score = 0;
+        if (joined.includes("comcode")) score += 3;
+        if (joined.includes("branch")) score += 2;
+        if (joined.includes("payment")) score += 2;
+        if (joined.includes("promise") || joined.includes("ptp")) score += 2;
+        if (joined.includes("accno")) score += 2;
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx = r;
+        }
       }
-      const s = String(v).trim();
-      const d = new Date(s);
-      if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
-      return null;
+      return bestIdx;
     }
 
     function parseExcelSummary(file) {
       return file.arrayBuffer().then(buf => {
         const wb = XLSX.read(buf, { type: "array" });
 
-        // 1) Read Summary sheet as the base structure (Branch, Comcode, Bucket, Acc, Target, Forecast, etc.)
+        // 1) Read Summary sheet as base structure
         const summaryName = findSheet(wb, ["summary"]) || wb.SheetNames[0];
         const wsSummary = wb.Sheets[summaryName];
         const grid = XLSX.utils.sheet_to_json(wsSummary, { header: 1, defval: null });
@@ -324,7 +332,6 @@
           if (r[1]) curBranch = String(r[1]).trim();
           const prod = r[2] ? String(r[2]).trim() : "";
           if (!prod || prod.toLowerCase().startsWith("summary") || prod === "Product\nComcode" || curBranch === "Branch\nสาขา") continue;
-          // Skip total/grand total summary rows so we don't double-count
           if (curBranch.toLowerCase().includes("total") || prod.toLowerCase().includes("grand total")) continue;
 
           parsed.push({
@@ -345,7 +352,6 @@
           });
         }
 
-        // Build lookup map by normalized Comcode
         const byComcode = new Map();
         parsed.forEach(item => {
           const k = normalizeKey(item.comcode);
@@ -353,44 +359,59 @@
           byComcode.get(k).push(item);
         });
 
-        // 2) Calculate from Sheet "PTP" if available
+        // 2) Sheet PTP (Page PTP)
         const ptpName = findSheet(wb, ["ptp"]);
         let ptpMatched = 0;
+        let ptpRowsCount = 0;
         if (ptpName) {
           const ptpGrid = XLSX.utils.sheet_to_json(wb.Sheets[ptpName], { header: 1, defval: null });
           if (ptpGrid.length > 1) {
-            const h = ptpGrid[0] || [];
-            const colComcode = findHeaderCol(h, ["comcode", "product", "port", "project"]);
-            const colAmt = findHeaderCol(h, ["amount", "amt", "ptp_amt", "ptp amount", "ยอด"]);
-            const colStatus = findHeaderCol(h, ["status", "result", "conf", "type"]);
+            const hIdx = detectHeaderRow(ptpGrid);
+            const h = ptpGrid[hIdx] || [];
+            const colComcode = findHeaderCol(h, ["comcode", "product", "port"]);
+            const colBranch = findHeaderCol(h, ["branch", "สาขา"]);
+            const colBucket = findHeaderCol(h, ["due / bucket", "bucket", "due"]);
+            const colPromise = findHeaderCol(h, ["total promise to pay", "promise to pay"]);
+            const colConfirm = findHeaderCol(h, ["confirm"]);
+            const colPtpAmt = findHeaderCol(h, ["ptp", "pay"]);
 
-            if (colComcode >= 0 && colAmt >= 0) {
+            if (colComcode >= 0) {
               const ptpMap = new Map();
               const confMap = new Map();
 
-              for (let i = 1; i < ptpGrid.length; i++) {
+              for (let i = hIdx + 1; i < ptpGrid.length; i++) {
                 const row = ptpGrid[i] || [];
-                const k = normalizeKey(row[colComcode]);
-                if (!k) continue;
-                const amt = parseExcelNumber(row[colAmt]);
-                if (amt === 0) continue;
+                const prod = String(row[colComcode] || "").trim();
+                if (!prod) continue;
+                const k = normalizeKey(prod);
+                const br = colBranch >= 0 ? String(row[colBranch] || "").trim() : "";
+                const bk = colBucket >= 0 ? String(row[colBucket] || "").trim() : "";
 
-                const statusText = colStatus >= 0 ? String(row[colStatus] || "").toLowerCase() : "";
-                if (statusText.includes("conf") || statusText.includes("confirm")) {
-                  confMap.set(k, (confMap.get(k) || 0) + amt);
-                } else {
-                  ptpMap.set(k, (ptpMap.get(k) || 0) + amt);
-                }
+                // Priority: Total Promise to pay -> Promise To Pay -> PTP
+                let ptpAmt = colPromise >= 0 ? parseExcelNumber(row[colPromise]) : 0;
+                if (ptpAmt === 0 && colPtpAmt >= 0) ptpAmt = parseExcelNumber(row[colPtpAmt]);
+                const confAmt = colConfirm >= 0 ? parseExcelNumber(row[colConfirm]) : 0;
+
+                if (ptpAmt === 0 && confAmt === 0) continue;
+                ptpRowsCount++;
+
+                // Match Branch+Comcode+Bucket if possible, else Comcode
+                const exactKey = `${br}|${prod}|${bk}`.toLowerCase();
+                ptpMap.set(k, (ptpMap.get(k) || 0) + ptpAmt);
+                confMap.set(k, (confMap.get(k) || 0) + confAmt);
+                ptpMap.set("exact:" + exactKey, (ptpMap.get("exact:" + exactKey) || 0) + ptpAmt);
               }
 
-              byComcode.forEach((items, k) => {
-                if (ptpMap.has(k) || confMap.has(k)) {
-                  const ptpVal = ptpMap.get(k) || 0;
+              parsed.forEach(item => {
+                const exactKey = "exact:" + rowKey(item);
+                const k = normalizeKey(item.comcode);
+                if (ptpMap.has(exactKey) || ptpMap.has(k) || confMap.has(k)) {
+                  const ptpVal = ptpMap.has(exactKey) ? ptpMap.get(exactKey) : (ptpMap.get(k) || 0);
                   const confVal = confMap.get(k) || 0;
-                  items[0].ptp_today = ptpVal;
-                  items[0].conf_today = confVal;
-                  items[0]._ptp_calc = ptpVal;
-                  items[0]._conf_calc = confVal;
+                  item.ptp_today = ptpVal;
+                  item.conf_today = confVal;
+                  item._ptp_calc = ptpVal;
+                  item._conf_calc = confVal;
                   ptpMatched++;
                 }
               });
@@ -398,32 +419,45 @@
           }
         }
 
-        // 3) Calculate from Sheet "Payment" if available
+        // 3) Sheet Payment (Page Payment)
         const payName = findSheet(wb, ["payment", "pay"]);
         let payMatched = 0;
+        let payRowsCount = 0;
         if (payName) {
           const payGrid = XLSX.utils.sheet_to_json(wb.Sheets[payName], { header: 1, defval: null });
           if (payGrid.length > 1) {
-            const h = payGrid[0] || [];
-            const colComcode = findHeaderCol(h, ["comcode", "product", "port", "project"]);
-            const colAmt = findHeaderCol(h, ["amount", "amt", "collect", "pay", "payment", "ยอดชำระ", "ยอดเงิน"]);
+            const hIdx = detectHeaderRow(payGrid);
+            const h = payGrid[hIdx] || [];
+            const colComcode = findHeaderCol(h, ["comcode", "product", "port"]);
+            const colBranch = findHeaderCol(h, ["branch", "สาขา"]);
+            const colBucket = findHeaderCol(h, ["due / bucket", "bucket", "due"]);
+            const colPay = findHeaderCol(h, ["payment", "amt.collect", "collect", "revenue"]);
 
-            if (colComcode >= 0 && colAmt >= 0) {
+            if (colComcode >= 0 && colPay >= 0) {
               const payMap = new Map();
-              for (let i = 1; i < payGrid.length; i++) {
+              for (let i = hIdx + 1; i < payGrid.length; i++) {
                 const row = payGrid[i] || [];
-                const k = normalizeKey(row[colComcode]);
-                if (!k) continue;
-                const amt = parseExcelNumber(row[colAmt]);
+                const prod = String(row[colComcode] || "").trim();
+                if (!prod) continue;
+                const k = normalizeKey(prod);
+                const br = colBranch >= 0 ? String(row[colBranch] || "").trim() : "";
+                const bk = colBucket >= 0 ? String(row[colBucket] || "").trim() : "";
+                const amt = parseExcelNumber(row[colPay]);
                 if (amt === 0) continue;
+                payRowsCount++;
+
+                const exactKey = "exact:" + `${br}|${prod}|${bk}`.toLowerCase();
                 payMap.set(k, (payMap.get(k) || 0) + amt);
+                payMap.set(exactKey, (payMap.get(exactKey) || 0) + amt);
               }
 
-              byComcode.forEach((items, k) => {
-                if (payMap.has(k)) {
-                  const payVal = payMap.get(k) || 0;
-                  items[0].pay_dec = payVal;
-                  items[0]._pay_calc = payVal;
+              parsed.forEach(item => {
+                const exactKey = "exact:" + rowKey(item);
+                const k = normalizeKey(item.comcode);
+                if (payMap.has(exactKey) || payMap.has(k)) {
+                  const payVal = payMap.has(exactKey) ? payMap.get(exactKey) : (payMap.get(k) || 0);
+                  item.pay_dec = payVal;
+                  item._pay_calc = payVal;
                   payMatched++;
                 }
               });
@@ -436,8 +470,10 @@
           summaryName,
           ptpName,
           ptpMatched,
+          ptpRowsCount,
           payName,
-          payMatched
+          payMatched,
+          payRowsCount
         };
 
         return parsed;
@@ -588,7 +624,7 @@
       if (parsed.length) {
         TODAY_DATA = parsed;
         const info = window._LAST_PARSE_INFO || {};
-        const tags = [info.summaryName ? "Summary" : null, info.ptpName ? `PTP (${info.ptpMatched})` : null, info.payName ? `Payment (${info.payMatched})` : null].filter(Boolean).join(" + ");
+        const tags = [info.summaryName ? "Summary" : null, info.ptpName ? `PTP ${info.ptpMatched}พอร์ต/${info.ptpRowsCount}แถว` : null, info.payName ? `Payment ${info.payMatched}พอร์ต/${info.payRowsCount}แถว` : null].filter(Boolean).join(" + ");
         document.getElementById("statusBadge").textContent = `วันนี้: ${file.name} [${tags || "อ่านชีตเริ่มต้น"}]`;
         populateBranches();
         render();
