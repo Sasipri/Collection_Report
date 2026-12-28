@@ -163,7 +163,7 @@
   <header>
     <div>
       <h1>Collection & Daily PTP Comparison Dashboard</h1>
-      <p>เปรียบเทียบผลงานรายพอร์ต พร้อมระบบเทียบ PTP ระหว่างวัน (วันนี้ vs เมื่อวาน)</p>
+      <p>เปรียบเทียบจำนวนรายการ PTP รายวันจากคอลัมน์ Work Date โดยไม่ต้องอัปโหลดหลายวันแยกกัน</p>
     </div>
     <div class="badge" id="statusBadge">รออัปโหลดไฟล์ Excel</div>
   </header>
@@ -178,16 +178,28 @@
       </div>
       <div class="btn-group">
         <label class="upload-btn">
-          อัปโหลดไฟล์วันนี้ (.xlsx)
-          <input type="file" id="todayInput" accept=".xlsx,.xls" hidden />
-        </label>
-        <label class="upload-btn secondary">
-          อัปโหลดไฟล์เมื่อวาน (.xlsx) เพื่อเทียบ PTP
-          <input type="file" id="prevInput" accept=".xlsx,.xls" hidden />
+          อัปโหลดไฟล์ Excel (เลือกได้หลายทีม)
+          <input type="file" id="todayInput" accept=".xlsx,.xls" multiple hidden />
         </label>
       </div>
     </div>
 
+    <div class="toolbar" id="dateCompareBar" style="display:none; background:#f5f3ff; border-color:#ddd6fe;">
+      <div class="filters">
+        <strong style="color:#4c1d95; font-size:13px;">เทียบรายการ PTP ตาม Work Date:</strong>
+        <label style="font-size:13px;">วันหลัก (Today):
+          <select id="selCurrDate"></select>
+        </label>
+        <label style="font-size:13px;">เทียบกับ (Previous):
+          <select id="selPrevDate"></select>
+        </label>
+      </div>
+      <div class="note" style="margin:0; color:#5b21b6;" id="dateCompareSummary"></div>
+    </div>
+    <div class="compare-banner" id="todayFilesBanner" style="display:none; background:#eff6ff; border-color:#bfdbfe; color:#1e3a8a;">
+      <span id="todayFilesText"></span>
+      <button class="clear-btn" id="clearTodayBtn" style="border-color:#93c5fd; color:#1d4ed8;">ล้างไฟล์วันนี้</button>
+    </div>
     <div class="compare-banner" id="compareBanner" style="display:none;">
       <span id="compareText"></span>
       <button class="clear-btn" id="clearPrevBtn">ล้างไฟล์เมื่อวาน</button>
@@ -200,7 +212,7 @@
         <div class="sub" id="kpiPortCount">-</div>
       </div>
       <div class="kpi">
-        <div class="label">PTP วันนี้ (Today)</div>
+        <div class="label">จำนวนรายการ PTP (วันหลัก)</div>
         <div class="value" id="kpiPtpToday">-</div>
         <div class="sub" id="kpiPtpDiff">อัปโหลดไฟล์เมื่อวานเพื่อเทียบรายวัน</div>
       </div>
@@ -218,11 +230,11 @@
 
     <div class="grid-2">
       <div class="card">
-        <h3>เปรียบเทียบ PTP รายพอร์ต: วันนี้ vs เมื่อวาน (Top 12)</h3>
+        <h3>จำนวนรายการ PTP รายวัน (Work Date Trend)</h3>
         <canvas id="ptpChart" height="220"></canvas>
       </div>
       <div class="card">
-        <h3>เปรียบเทียบ Payment Dec vs Payment Nov (Top 12)</h3>
+        <h3>จำนวนรายการ PTP รายพอร์ต: วันหลัก vs วันเทียบ (Top 12)</h3>
         <canvas id="momChart" height="220"></canvas>
       </div>
     </div>
@@ -237,10 +249,10 @@
               <th>Comcode</th>
               <th>Bucket</th>
               <th class="num">Acc.</th>
-              <th class="num">PTP วันนี้</th>
-              <th class="num">PTP เมื่อวาน</th>
-              <th class="num">ส่วนต่าง PTP (฿)</th>
-              <th class="num">PTP %</th>
+              <th class="num">PTP วันหลัก (รายการ)</th>
+              <th class="num">PTP วันเทียบ (รายการ)</th>
+              <th class="num">ส่วนต่าง (รายการ)</th>
+              <th class="num">เปลี่ยนแปลง %</th>
               <th class="num">Payment Dec</th>
               <th class="num">Forecast M-End</th>
               <th class="num">% Ach</th>
@@ -254,9 +266,12 @@
   </div>
 
   <script>
+    let TODAY_FILES = []; // [{ name, rows, ptpRecords, info }]
     let TODAY_DATA = [];
-    let PREV_DATA = null;
-    let PREV_LABEL = "";
+    let ALL_PTP_RECORDS = []; // [{ workDate, branch, comcode, bucket, amt, conf }]
+    let AVAILABLE_DATES = []; // sorted YYYY-MM-DD
+    let CURR_DATE = "";
+    let PREV_DATE = "";
     let ptpChart, momChart;
 
     const fmtNum = (n) => Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: 0 });
@@ -283,6 +298,34 @@
       if (v === null || v === undefined || v === "") return 0;
       const n = Number(String(v).replace(/,/g, "").trim());
       return Number.isFinite(n) ? n : 0;
+    }
+
+    function parseWorkDate(v) {
+      if (v === null || v === undefined || v === "") return "";
+      if (typeof v === "number" && v > 20000) {
+        const d = new Date(Math.round((v - 25569) * 86400 * 1000));
+        if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+      }
+      if (v instanceof Date && !isNaN(v.getTime())) return v.toISOString().slice(0, 10);
+      const s = String(v).trim();
+      // Match dd/mm/yyyy or d/m/yyyy (handle Thai Buddhist year if > 2400)
+      const m1 = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+      if (m1) {
+        let y = parseInt(m1[3], 10);
+        if (y > 2400) y -= 543;
+        const mo = String(parseInt(m1[2], 10)).padStart(2, "0");
+        const da = String(parseInt(m1[1], 10)).padStart(2, "0");
+        return `${y}-${mo}-${da}`;
+      }
+      const m2 = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+      if (m2) {
+        let y = parseInt(m2[1], 10);
+        if (y > 2400) y -= 543;
+        return `${y}-${String(parseInt(m2[2], 10)).padStart(2, "0")}-${String(parseInt(m2[3], 10)).padStart(2, "0")}`;
+      }
+      const d = new Date(s);
+      if (!isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+      return "";
     }
 
     function findHeaderCol(headerRow, candidates) {
@@ -363,6 +406,7 @@
         const ptpName = findSheet(wb, ["ptp"]);
         let ptpMatched = 0;
         let ptpRowsCount = 0;
+        const ptpRecords = [];
         if (ptpName) {
           const ptpGrid = XLSX.utils.sheet_to_json(wb.Sheets[ptpName], { header: 1, defval: null });
           if (ptpGrid.length > 1) {
@@ -371,6 +415,7 @@
             const colComcode = findHeaderCol(h, ["comcode", "product", "port"]);
             const colBranch = findHeaderCol(h, ["branch", "สาขา"]);
             const colBucket = findHeaderCol(h, ["due / bucket", "bucket", "due"]);
+            const colWorkDate = findHeaderCol(h, ["work date", "workdate", "วันที่ทำงาน", "ptp date", "date"]);
             const colPromise = findHeaderCol(h, ["total promise to pay", "promise to pay"]);
             const colConfirm = findHeaderCol(h, ["confirm"]);
             const colPtpAmt = findHeaderCol(h, ["ptp", "pay"]);
@@ -386,6 +431,7 @@
                 const k = normalizeKey(prod);
                 const br = colBranch >= 0 ? String(row[colBranch] || "").trim() : "";
                 const bk = colBucket >= 0 ? String(row[colBucket] || "").trim() : "";
+                const wd = colWorkDate >= 0 ? parseWorkDate(row[colWorkDate]) : "";
 
                 // Priority: Total Promise to pay -> Promise To Pay -> PTP
                 let ptpAmt = colPromise >= 0 ? parseExcelNumber(row[colPromise]) : 0;
@@ -395,7 +441,15 @@
                 if (ptpAmt === 0 && confAmt === 0) continue;
                 ptpRowsCount++;
 
-                // Match Branch+Comcode+Bucket if possible, else Comcode
+                ptpRecords.push({
+                  workDate: wd,
+                  branch: br,
+                  comcode: prod,
+                  bucket: bk,
+                  amt: ptpAmt,
+                  conf: confAmt
+                });
+
                 const exactKey = `${br}|${prod}|${bk}`.toLowerCase();
                 ptpMap.set(k, (ptpMap.get(k) || 0) + ptpAmt);
                 confMap.set(k, (confMap.get(k) || 0) + confAmt);
@@ -465,6 +519,7 @@
           }
         }
 
+        window._LAST_PTP_RECORDS = ptpRecords;
         window._LAST_PARSE_INFO = {
           sheets: wb.SheetNames,
           summaryName,
@@ -478,6 +533,82 @@
 
         return parsed;
       });
+    }
+
+    function mergeDatasetFiles(fileEntries) {
+      const mergedMap = new Map();
+      const totalInfo = { files: fileEntries.length, ptpRows: 0, payRows: 0, sheets: [] };
+
+      for (const entry of fileEntries) {
+        if (entry.info && Array.isArray(entry.info.sheets)) {
+          totalInfo.sheets.push(...entry.info.sheets);
+        }
+        totalInfo.ptpRows += (entry.info && entry.info.ptpRowsCount) || 0;
+        totalInfo.payRows += (entry.info && entry.info.payRowsCount) || 0;
+
+        for (const r of entry.rows) {
+          const k = rowKey(r);
+          if (!mergedMap.has(k)) {
+            mergedMap.set(k, { ...r, _sources: [entry.name] });
+          } else {
+            const cur = mergedMap.get(k);
+            // If same file re-uploaded, skip duplicate sum; if different team file, sum metrics
+            if (!cur._sources.includes(entry.name)) {
+              cur.acc = (cur.acc || 0) + (r.acc || 0);
+              cur.os_balance = (cur.os_balance || 0) + (r.os_balance || 0);
+              cur.target = (cur.target || 0) + (r.target || 0);
+              cur.ptp_today = (cur.ptp_today || 0) + (r.ptp_today || 0);
+              cur.conf_today = (cur.conf_today || 0) + (r.conf_today || 0);
+              cur.pay_dec = (cur.pay_dec || 0) + (r.pay_dec || 0);
+              cur.pay_nov = (cur.pay_nov || 0) + (r.pay_nov || 0);
+              cur.forecast = (cur.forecast || 0) + (r.forecast || 0);
+              cur._sources.push(entry.name);
+            }
+          }
+        }
+      }
+      return { rows: Array.from(mergedMap.values()), info: totalInfo };
+    }
+
+    function refreshDatasetsFromFiles() {
+      if (TODAY_FILES.length > 0) {
+        const t = mergeDatasetFiles(TODAY_FILES);
+        TODAY_DATA = t.rows;
+        const names = TODAY_FILES.map(f => f.name).join(", ");
+        document.getElementById("todayFilesText").textContent = `ไฟล์วันนี้ (${TODAY_FILES.length} ไฟล์): ${names}`;
+        document.getElementById("todayFilesBanner").style.display = "flex";
+        document.getElementById("statusBadge").textContent = `วันนี้: ${TODAY_FILES.length} ไฟล์ [PTP ${t.info.ptpRows}แถว + Payment ${t.info.payRows}แถว]`;
+      } else {
+        TODAY_DATA = [];
+        document.getElementById("todayFilesBanner").style.display = "none";
+        document.getElementById("statusBadge").textContent = "รออัปโหลดไฟล์ Excel";
+      }
+
+      ALL_PTP_RECORDS = [];
+      for (const f of TODAY_FILES) {
+        if (Array.isArray(f.ptpRecords)) ALL_PTP_RECORDS.push(...f.ptpRecords);
+      }
+      AVAILABLE_DATES = [...new Set(ALL_PTP_RECORDS.map(x => x.workDate).filter(Boolean))].sort();
+      const dateBarEl = document.getElementById("dateCompareBar");
+      if (AVAILABLE_DATES.length > 0) {
+        dateBarEl.style.display = "flex";
+        const selCurr = document.getElementById("selCurrDate");
+        const selPrev = document.getElementById("selPrevDate");
+        const prevCurrVal = selCurr.value;
+        const prevPrevVal = selPrev.value;
+        selCurr.innerHTML = AVAILABLE_DATES.slice().reverse().map(d => `<option value="${d}">${d}</option>`).join("");
+        selPrev.innerHTML = '<option value="">-- ไม่เทียบ --</option>' + AVAILABLE_DATES.slice().reverse().map(d => `<option value="${d}">${d}</option>`).join("");
+        if (AVAILABLE_DATES.includes(prevCurrVal)) selCurr.value = prevCurrVal;
+        else selCurr.value = AVAILABLE_DATES[AVAILABLE_DATES.length - 1];
+        if (AVAILABLE_DATES.includes(prevPrevVal)) selPrev.value = prevPrevVal;
+        else selPrev.value = AVAILABLE_DATES.length >= 2 ? AVAILABLE_DATES[AVAILABLE_DATES.length - 2] : "";
+        CURR_DATE = selCurr.value;
+        PREV_DATE = selPrev.value;
+      } else {
+        dateBarEl.style.display = "none";
+        CURR_DATE = "";
+        PREV_DATE = "";
+      }
     }
 
     function populateBranches() {
@@ -518,35 +649,66 @@
         document.getElementById("kpiMom").textContent = "-";
         document.getElementById("kpiForecast").textContent = "-";
         document.getElementById("kpiAch").textContent = "-";
-        document.getElementById("tableBody").innerHTML = '<tr><td colspan="11" style="text-align:center; padding: 32px; color: #64748b;">ยังไม่มีข้อมูล — กรุณากดปุ่ม <strong>"อัปโหลดไฟล์วันนี้ (.xlsx)"</strong> ด้านบนเพื่อแสดงผล (ข้อมูลจะถูกคำนวณในเบราว์เซอร์ของคุณเท่านั้น ไม่มีการส่งขึ้นเซิร์ฟเวอร์)</td></tr>';
+        document.getElementById("tableBody").innerHTML = '<tr><td colspan="11" style="text-align:center; padding: 32px; color: #64748b;">ยังไม่มีข้อมูล — กรุณากดปุ่ม <strong>"อัปโหลดไฟล์วันนี้ (เลือกได้หลายไฟล์)"</strong> ด้านบนเพื่อแสดงผล (ข้อมูลจะถูกคำนวณในเบราว์เซอร์ของคุณเท่านั้น ไม่มีการส่งขึ้นเซิร์ฟเวอร์)</td></tr>';
         if (ptpChart) ptpChart.destroy();
         if (momChart) momChart.destroy();
         return;
       }
 
+      const branchFilterVal = document.getElementById("branchFilter").value;
+      const searchQ = document.getElementById("searchInput").value.trim().toLowerCase();
+      const filteredPtp = ALL_PTP_RECORDS.filter(x => {
+        const mB = branchFilterVal === "ALL" || x.branch === branchFilterVal;
+        const mQ = !searchQ || (x.comcode || "").toLowerCase().includes(searchQ) || (x.bucket || "").toLowerCase().includes(searchQ);
+        return mB && mQ;
+      });
+
+      const currCountMap = new Map();
+      const prevCountMap = new Map();
+      const dailyCountMap = new Map();
+      let currTotalCount = 0;
+      let prevTotalCount = 0;
+
+      for (const rec of filteredPtp) {
+        if (rec.workDate) {
+          dailyCountMap.set(rec.workDate, (dailyCountMap.get(rec.workDate) || 0) + 1);
+        }
+        const rk = `${(rec.branch || "").trim()}|${(rec.comcode || "").trim()}|${(rec.bucket || "").trim()}`.toLowerCase();
+        const ck = normalizeKey(rec.comcode);
+        if (CURR_DATE && rec.workDate === CURR_DATE) {
+          currTotalCount++;
+          currCountMap.set("exact:" + rk, (currCountMap.get("exact:" + rk) || 0) + 1);
+          currCountMap.set(ck, (currCountMap.get(ck) || 0) + 1);
+        }
+        if (PREV_DATE && rec.workDate === PREV_DATE) {
+          prevTotalCount++;
+          prevCountMap.set("exact:" + rk, (prevCountMap.get("exact:" + rk) || 0) + 1);
+          prevCountMap.set(ck, (prevCountMap.get(ck) || 0) + 1);
+        }
+      }
+
       const totalAcc = rows.reduce((s, r) => s + (r.acc || 0), 0);
       const totalTarget = rows.reduce((s, r) => s + (r.target || 0), 0);
-      const totalPtpToday = rows.reduce((s, r) => s + (r.ptp_today || 0), 0);
       const totalDec = rows.reduce((s, r) => s + (r.pay_dec || 0), 0);
       const totalNov = rows.reduce((s, r) => s + (r.pay_nov || 0), 0);
       const totalForecast = rows.reduce((s, r) => s + (r.forecast || 0), 0);
 
-      const hasPrev = PREV_DATA !== null;
-      const totalPtpPrev = hasPrev ? rows.reduce((s, r) => s + (r.ptp_prev || 0), 0) : null;
-
+      const hasPrev = Boolean(PREV_DATE);
       const momPct = totalNov > 0 ? ((totalDec - totalNov) / totalNov) * 100 : 0;
       const achPct = totalTarget > 0 ? (totalForecast / totalTarget) * 100 : 0;
 
       document.getElementById("kpiAcc").textContent = fmtNum(totalAcc);
       document.getElementById("kpiPortCount").textContent = `${rows.length} พอร์ตที่แสดง`;
-      document.getElementById("kpiPtpToday").textContent = fmtMoney(totalPtpToday);
+      document.getElementById("kpiPtpToday").textContent = `${fmtNum(currTotalCount)} รายการ`;
       const ptpDiffEl = document.getElementById("kpiPtpDiff");
       if (hasPrev) {
-        const diff = totalPtpToday - totalPtpPrev;
-        const pct = totalPtpPrev > 0 ? (diff / totalPtpPrev) * 100 : 0;
-        ptpDiffEl.innerHTML = `เทียบเมื่อวาน (${fmtMoney(totalPtpPrev)}): <span class="${diff >= 0 ? 'pos' : 'neg'}">${diff >= 0 ? '+' : ''}${fmtMoney(diff)} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)</span>`;
+        const diff = currTotalCount - prevTotalCount;
+        const pct = prevTotalCount > 0 ? (diff / prevTotalCount) * 100 : 0;
+        ptpDiffEl.innerHTML = `${CURR_DATE} vs ${PREV_DATE} (${fmtNum(prevTotalCount)}): <span class="${diff >= 0 ? 'pos' : 'neg'}">${diff >= 0 ? '+' : ''}${fmtNum(diff)} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)</span>`;
+        document.getElementById("dateCompareSummary").textContent = `พบ ${AVAILABLE_DATES.length} วันที่มีข้อมูล Work Date`;
       } else {
-        ptpDiffEl.textContent = "อัปโหลดไฟล์เมื่อวานเพื่อเทียบรายวัน";
+        ptpDiffEl.textContent = CURR_DATE ? `Work Date: ${CURR_DATE}` : "ไม่พบคอลัมน์ Work Date";
+        document.getElementById("dateCompareSummary").textContent = AVAILABLE_DATES.length ? `พบ ${AVAILABLE_DATES.length} วัน` : "";
       }
 
       document.getElementById("kpiPayDec").textContent = fmtMoney(totalDec);
@@ -558,13 +720,16 @@
       tbody.innerHTML = rows.map(r => {
         const ach = r.target > 0 ? (r.forecast / r.target) * 100 : 0;
         const pillClass = ach >= 80 ? "pill-ok" : ach >= 50 ? "pill-mid" : "pill-low";
-        const ptpPrev = hasPrev && r.ptp_prev !== null ? fmtMoney(r.ptp_prev) : "-";
-        const ptpDiffVal = hasPrev && r.ptp_prev !== null ? (r.ptp_today - r.ptp_prev) : null;
+        const ek = "exact:" + rowKey(r);
+        const ck = normalizeKey(r.comcode);
+        const cCurr = currCountMap.has(ek) ? currCountMap.get(ek) : (currCountMap.get(ck) || 0);
+        const cPrev = hasPrev ? (prevCountMap.has(ek) ? prevCountMap.get(ek) : (prevCountMap.get(ck) || 0)) : null;
+        const ptpDiffVal = hasPrev ? (cCurr - cPrev) : null;
         const ptpDiffStr = ptpDiffVal !== null
-          ? `<span class="${ptpDiffVal >= 0 ? 'pos' : 'neg'}">${ptpDiffVal >= 0 ? '+' : ''}${fmtMoney(ptpDiffVal)}</span>`
+          ? `<span class="${ptpDiffVal >= 0 ? 'pos' : 'neg'}">${ptpDiffVal >= 0 ? '+' : ''}${fmtNum(ptpDiffVal)}</span>`
           : "-";
-        const ptpPctStr = (ptpDiffVal !== null && r.ptp_prev > 0)
-          ? `<span class="${ptpDiffVal >= 0 ? 'pos' : 'neg'}">${ptpDiffVal >= 0 ? '+' : ''}${((ptpDiffVal / r.ptp_prev) * 100).toFixed(1)}%</span>`
+        const ptpPctStr = (ptpDiffVal !== null && cPrev > 0)
+          ? `<span class="${ptpDiffVal >= 0 ? 'pos' : 'neg'}">${ptpDiffVal >= 0 ? '+' : ''}${((ptpDiffVal / cPrev) * 100).toFixed(1)}%</span>`
           : "-";
 
         return `
@@ -573,8 +738,8 @@
             <td><strong>${r.comcode || "-"}</strong></td>
             <td>${r.bucket || "-"}</td>
             <td class="num">${fmtNum(r.acc)}</td>
-            <td class="num">${fmtMoney(r.ptp_today)}</td>
-            <td class="num">${ptpPrev}</td>
+            <td class="num">${fmtNum(cCurr)}</td>
+            <td class="num">${hasPrev ? fmtNum(cPrev) : "-"}</td>
             <td class="num">${ptpDiffStr}</td>
             <td class="num">${ptpPctStr}</td>
             <td class="num">${fmtMoney(r.pay_dec)}</td>
@@ -584,33 +749,38 @@
         `;
       }).join("");
 
-      const topPtp = [...rows].sort((a, b) => (b.ptp_today || 0) - (a.ptp_today || 0)).slice(0, 12);
-      const ptpLabels = topPtp.map(r => r.comcode);
+      const sortedDates = [...dailyCountMap.keys()].sort();
       if (ptpChart) ptpChart.destroy();
-      const ptpDatasets = [
-        { label: "PTP วันนี้", data: topPtp.map(r => r.ptp_today || 0), backgroundColor: "#7c3aed" }
-      ];
-      if (hasPrev) {
-        ptpDatasets.push({ label: "PTP เมื่อวาน", data: topPtp.map(r => r.ptp_prev || 0), backgroundColor: "#cbd5e1" });
-      }
       ptpChart = new Chart(document.getElementById("ptpChart"), {
         type: "bar",
-        data: { labels: ptpLabels, datasets: ptpDatasets },
-        options: { responsive: true, scales: { y: { beginAtZero: true } } }
-      });
-
-      const topMom = [...rows].sort((a, b) => (b.pay_dec || 0) - (a.pay_dec || 0)).slice(0, 12);
-      if (momChart) momChart.destroy();
-      momChart = new Chart(document.getElementById("momChart"), {
-        type: "bar",
         data: {
-          labels: topMom.map(r => r.comcode),
+          labels: sortedDates,
           datasets: [
-            { label: "Payment Dec", data: topMom.map(r => r.pay_dec), backgroundColor: "#1d4ed8" },
-            { label: "Payment Nov", data: topMom.map(r => r.pay_nov), backgroundColor: "#94a3b8" }
+            { label: "จำนวนรายการ PTP", data: sortedDates.map(d => dailyCountMap.get(d) || 0), backgroundColor: "#7c3aed" }
           ]
         },
-        options: { responsive: true, scales: { y: { beginAtZero: true } } }
+        options: { responsive: true, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }
+      });
+
+      const portCompare = rows.map(r => {
+        const ek = "exact:" + rowKey(r);
+        const ck = normalizeKey(r.comcode);
+        const cCurr = currCountMap.has(ek) ? currCountMap.get(ek) : (currCountMap.get(ck) || 0);
+        const cPrev = hasPrev ? (prevCountMap.has(ek) ? prevCountMap.get(ek) : (prevCountMap.get(ck) || 0)) : 0;
+        return { label: r.comcode, curr: cCurr, prev: cPrev };
+      }).sort((a, b) => (b.curr - a.curr)).slice(0, 12);
+
+      if (momChart) momChart.destroy();
+      const portDatasets = [
+        { label: `วันหลัก (${CURR_DATE || "-"})`, data: portCompare.map(x => x.curr), backgroundColor: "#1d4ed8" }
+      ];
+      if (hasPrev) {
+        portDatasets.push({ label: `วันเทียบ (${PREV_DATE})`, data: portCompare.map(x => x.prev), backgroundColor: "#94a3b8" });
+      }
+      momChart = new Chart(document.getElementById("momChart"), {
+        type: "bar",
+        data: { labels: portCompare.map(x => x.label), datasets: portDatasets },
+        options: { responsive: true, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } }
       });
     }
 
@@ -618,37 +788,65 @@
     document.getElementById("searchInput").addEventListener("input", render);
 
     document.getElementById("todayInput").addEventListener("change", async (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const parsed = await parseExcelSummary(file);
-      if (parsed.length) {
-        TODAY_DATA = parsed;
-        const info = window._LAST_PARSE_INFO || {};
-        const tags = [info.summaryName ? "Summary" : null, info.ptpName ? `PTP ${info.ptpMatched}พอร์ต/${info.ptpRowsCount}แถว` : null, info.payName ? `Payment ${info.payMatched}พอร์ต/${info.payRowsCount}แถว` : null].filter(Boolean).join(" + ");
-        document.getElementById("statusBadge").textContent = `วันนี้: ${file.name} [${tags || "อ่านชีตเริ่มต้น"}]`;
-        populateBranches();
-        render();
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      for (const file of files) {
+        const parsed = await parseExcelSummary(file);
+        const info = Object.assign({}, window._LAST_PARSE_INFO || {});
+        const ptpRecords = Array.isArray(window._LAST_PTP_RECORDS) ? window._LAST_PTP_RECORDS.slice() : [];
+        const idx = TODAY_FILES.findIndex(x => x.name === file.name);
+        const entry = { name: file.name, rows: parsed, ptpRecords, info };
+        if (idx >= 0) TODAY_FILES[idx] = entry;
+        else TODAY_FILES.push(entry);
       }
+      e.target.value = "";
+      refreshDatasetsFromFiles();
+      document.getElementById("selCurrDate").addEventListener("change", (e) => {
+      CURR_DATE = e.target.value;
+      render();
+    });
+    document.getElementById("selPrevDate").addEventListener("change", (e) => {
+      PREV_DATE = e.target.value;
+      render();
     });
 
-    document.getElementById("prevInput").addEventListener("change", async (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const parsed = await parseExcelSummary(file);
-      if (parsed.length) {
-        PREV_DATA = parsed;
-        PREV_LABEL = file.name;
-        document.getElementById("compareText").textContent = `กำลังเปรียบเทียบ PTP กับไฟล์เมื่อวาน: ${file.name}`;
-        document.getElementById("compareBanner").style.display = "flex";
-        render();
-      }
+    populateBranches();
+      render();
     });
 
-    document.getElementById("clearPrevBtn").addEventListener("click", () => {
-      PREV_DATA = null;
-      PREV_LABEL = "";
-      document.getElementById("prevInput").value = "";
-      document.getElementById("compareBanner").style.display = "none";
+    const idx = PREV_FILES.findIndex(x => x.name === file.name);
+        const entry = { name: file.name, rows: parsed, info };
+        if (idx >= 0) PREV_FILES[idx] = entry;
+        else PREV_FILES.push(entry);
+      }
+      e.target.value = "";
+      refreshDatasetsFromFiles();
+      render();
+    });
+
+    document.getElementById("clearTodayBtn").addEventListener("click", () => {
+      TODAY_FILES = [];
+      document.getElementById("todayInput").value = "";
+      refreshDatasetsFromFiles();
+      document.getElementById("selCurrDate").addEventListener("change", (e) => {
+      CURR_DATE = e.target.value;
+      render();
+    });
+    document.getElementById("selPrevDate").addEventListener("change", (e) => {
+      PREV_DATE = e.target.value;
+      render();
+    });
+
+    populateBranches();
+      render();
+    });
+
+    document.getElementById("selCurrDate").addEventListener("change", (e) => {
+      CURR_DATE = e.target.value;
+      render();
+    });
+    document.getElementById("selPrevDate").addEventListener("change", (e) => {
+      PREV_DATE = e.target.value;
       render();
     });
 
