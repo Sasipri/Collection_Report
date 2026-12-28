@@ -475,7 +475,11 @@
                 // Priority: Total Promise to pay -> Promise To Pay -> PTP
                 let ptpAmt = colPromise >= 0 ? parseExcelNumber(row[colPromise]) : 0;
                 if (ptpAmt === 0 && colPtpAmt >= 0) ptpAmt = parseExcelNumber(row[colPtpAmt]);
-                const confAmt = colConfirm >= 0 ? parseExcelNumber(row[colConfirm]) : 0;
+                const confAmt = colConfirm >= 0 ? parseExcelNumber(row[colConfirm]) : 0;                const colWorkDate = findHeaderCol(h, ["work date", "workdate", "วันที่ทำงาน"]);
+                const colAccNo = findHeaderCol(h, ["accno", "account", "acct"]);
+                const wd = colWorkDate >= 0 ? parseWorkDate(row[colWorkDate]) : "";
+                const accNo = colAccNo >= 0 ? String(row[colAccNo] || "").trim() : "";
+
 
                 if (wd && accNo) {
                   ptpRecords.push({
@@ -493,10 +497,6 @@
                 if (ptpAmt === 0 && confAmt === 0) continue;
                 ptpRowsCount++;
 
-                const colWorkDate = findHeaderCol(h, ["work date", "workdate", "วันที่ทำงาน"]);
-                const colAccNo = findHeaderCol(h, ["accno", "account", "acct"]);
-                const wd = colWorkDate >= 0 ? parseWorkDate(row[colWorkDate]) : "";
-                const accNo = colAccNo >= 0 ? String(row[colAccNo] || "").trim() : "";
                 ptpRecords.push({
                   workDate: wd,
                   accNo: accNo,
@@ -714,18 +714,10 @@
     function getFiltered() {
       const branch = document.getElementById("branchFilter").value;
       const q = document.getElementById("searchInput").value.trim().toLowerCase();
-      const prevMap = new Map();
-      if (PREV_DATA) {
-        PREV_DATA.forEach(p => prevMap.set(rowKey(p), p));
-      }
       return TODAY_DATA.filter(r => {
         const matchB = branch === "ALL" || r.branch === branch;
         const matchQ = !q || (r.comcode || "").toLowerCase().includes(q) || (r.bucket || "").toLowerCase().includes(q);
         return matchB && matchQ;
-      }).map(r => {
-        const prev = prevMap.get(rowKey(r));
-        const ptpPrev = prev ? (prev.ptp_today || 0) : null;
-        return { ...r, ptp_prev: ptpPrev };
       });
     }
 
@@ -964,20 +956,28 @@
     document.getElementById("todayInput").addEventListener("change", async (e) => {
       const files = Array.from(e.target.files || []);
       if (!files.length) return;
-      for (const file of files) {
-        const parsed = await parseExcelSummary(file);
-        const info = Object.assign({}, window._LAST_PARSE_INFO || {});
-        const ptpRecords = Array.isArray(window._LAST_PTP_RECORDS) ? window._LAST_PTP_RECORDS.slice() : [];
-        const payRecords = Array.isArray(window._LAST_PAY_RECORDS) ? window._LAST_PAY_RECORDS.slice() : [];
-        const idx = TODAY_FILES.findIndex(x => x.name === file.name);
-        const entry = { name: file.name, rows: parsed, ptpRecords, payRecords, info };
-        if (idx >= 0) TODAY_FILES[idx] = entry;
-        else TODAY_FILES.push(entry);
+      const badge = document.getElementById("statusBadge");
+      badge.textContent = "กำลังประมวลผลไฟล์...";
+      try {
+        for (const file of files) {
+          const parsed = await parseExcelSummary(file);
+          const info = Object.assign({}, window._LAST_PARSE_INFO || {});
+          const ptpRecords = Array.isArray(window._LAST_PTP_RECORDS) ? window._LAST_PTP_RECORDS.slice() : [];
+          const payRecords = Array.isArray(window._LAST_PAY_RECORDS) ? window._LAST_PAY_RECORDS.slice() : [];
+          const idx = TODAY_FILES.findIndex(x => x.name === file.name);
+          const entry = { name: file.name, rows: parsed, ptpRecords, payRecords, info };
+          if (idx >= 0) TODAY_FILES[idx] = entry;
+          else TODAY_FILES.push(entry);
+        }
+        e.target.value = "";
+        refreshDatasetsFromFiles();
+        populateBranches();
+        render();
+      } catch (err) {
+        console.error(err);
+        badge.textContent = "เกิดข้อผิดพลาดในการอ่านไฟล์";
+        alert("อ่านไฟล์ Excel ไม่สำเร็จ: " + (err && err.message ? err.message : err));
       }
-      e.target.value = "";
-      refreshDatasetsFromFiles();
-      populateBranches();
-      render();
     });
 
     document.getElementById("clearTodayBtn").addEventListener("click", () => {
