@@ -399,13 +399,24 @@
     }
 
     function parseExcelSummary(file) {
+      if (typeof XLSX === "undefined") {
+        return Promise.reject(new Error("ไม่พบไลบรารี SheetJS (XLSX) — อาจถูกบล็อกเครือข่ายหรือ CDN โหลดไม่สำเร็จ"));
+      }
       return file.arrayBuffer().then(buf => {
-        const wb = XLSX.read(buf, { type: "array" });
+        let wb;
+        try {
+          wb = XLSX.read(buf, { type: "array", cellDates: true });
+        } catch (e) {
+          throw new Error("ไฟล์เสียหาย เข้ารหัสผ่าน หรือไม่ใช่ไฟล์ Excel ที่รองรับ (" + (e.message || e) + ")");
+        }
+        if (!wb || !Array.isArray(wb.SheetNames) || wb.SheetNames.length === 0) {
+          throw new Error("ไม่พบชีตในไฟล์ Excel");
+        }
 
         // 1) Read Summary sheet as base structure
         const summaryName = findSheet(wb, ["summary"]) || wb.SheetNames[0];
         const wsSummary = wb.Sheets[summaryName];
-        const grid = XLSX.utils.sheet_to_json(wsSummary, { header: 1, defval: null });
+        const grid = wsSummary ? XLSX.utils.sheet_to_json(wsSummary, { header: 1, defval: null }) : [];
 
         let curBranch = "";
         const parsed = [];
@@ -976,7 +987,7 @@
       } catch (err) {
         console.error(err);
         badge.textContent = "เกิดข้อผิดพลาดในการอ่านไฟล์";
-        alert("อ่านไฟล์ Excel ไม่สำเร็จ: " + (err && err.message ? err.message : err));
+        alert("อ่านไฟล์ Excel ไม่สำเร็จ: " + (err && err.message ? err.message : String(err)) + "\n\nลองกด F12 > Console แล้วส่งข้อความ Error มาให้ดูเพิ่มเติมได้ครับ");
       }
     });
 
